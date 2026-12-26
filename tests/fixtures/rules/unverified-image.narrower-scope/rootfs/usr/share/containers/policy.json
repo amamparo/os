@@ -1,0 +1,51 @@
+{
+  "default": [
+    {
+      "type": "reject"
+    }
+  ],
+  "transports": {
+    "docker": {
+      "ghcr.io/amamparo": [
+        {
+          "type": "sigstoreSigned",
+          "keyPath": "/usr/share/pki/containers/os.pub",
+          "signedIdentity": {
+            "type": "matchRepository"
+          }
+        }
+      ],
+      "registry.access.redhat.com": [
+        {
+          "type": "sigstoreSigned",
+          "keyPath": "/etc/pki/sigstore/SIGSTORE-redhat-release3",
+          "rekorPublicKeyPath": "/etc/pki/sigstore/REKOR-signing-key"
+        }
+      ],
+      "registry.redhat.io": [
+        {
+          "type": "sigstoreSigned",
+          "keyPath": "/etc/pki/sigstore/SIGSTORE-redhat-release3",
+          "rekorPublicKeyPath": "/etc/pki/sigstore/REKOR-signing-key"
+        }
+      ],
+      "": [
+        {
+          "type": "insecureAcceptAnything"
+        }
+      ],
+      "ghcr.io/amamparo/os": [
+        {
+          "type": "insecureAcceptAnything"
+        }
+      ]
+    },
+    "docker-daemon": {
+      "": [
+        {
+          "type": "insecureAcceptAnything"
+        }
+      ]
+    }
+  }
+}

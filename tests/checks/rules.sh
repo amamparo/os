@@ -40,13 +40,24 @@ pull_request_trigger() {
   grep -rn -e pull_request .github/workflows | sed 's/^/pull-request-trigger: /'
 }
 
+unpinned_action() {
+  [ -d .github/workflows ] || return 0
+  find .github/workflows -type f | while IFS= read -r file; do
+    yq -N '.. | select(tag == "!!map" and has("uses")) | .uses' "$file" 2> /dev/null |
+      grep -vE -e '^[^ ]+@[0-9a-f]{40}$' |
+      sed "s|^|unpinned-action: $file uses |"
+  done
+}
+
 unverified_image() {
   policy=rootfs/usr/share/containers/policy.json
   if [ -e "$policy" ]; then
-    yq -e -p json -o yaml '.transports.docker["ghcr.io/amamparo"] |
-      ((length > 0) and all_c(.type == "sigstoreSigned" and .signedIdentity.type == "matchRepository"))' \
+    # The most specific scope decides, so one under ghcr.io/amamparo must be as strict as the namespace.
+    yq -e -p json -o yaml '.transports.docker | (has("ghcr.io/amamparo") and
+      (to_entries | map(select(.key | test("^ghcr[.]io/amamparo(/|$)")) | .value |
+        ((length > 0) and all_c(.type == "sigstoreSigned" and .signedIdentity.type == "matchRepository"))) | all))' \
       "$policy" > /dev/null 2>&1 ||
-      echo "unverified-image: $policy must require a sigstoreSigned, matchRepository signature for ghcr.io/amamparo"
+      echo "unverified-image: $policy must require a sigstoreSigned, matchRepository signature for ghcr.io/amamparo and every scope under it"
   elif [ -e Containerfile ]; then
     echo "unverified-image: there is a Containerfile but no $policy"
   fi
@@ -79,6 +90,7 @@ violations=$(
   restarts_itself
   silent_failure
   pull_request_trigger
+  unpinned_action
   unverified_image
   plaintext_secret
 )
