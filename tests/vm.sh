@@ -27,15 +27,19 @@ expect_as_user() {
   if runuser --login probe --command "$2"; then echo "ok   $1"; else fail "$1"; fi
 }
 
+# mcelog gives up on a modern AMD processor. Fedora's unit skips it there only while the AMD
+# error module is loaded, which a VM never does. GitHub's runners can be AMD; the laptop is Intel.
 boot() {
   state=$(timeout 600 systemctl is-system-running --wait)
-  if [ "$state" = running ]; then
-    echo "ok   no unit failed during boot"
+  failures=$(systemctl --failed --no-legend --plain | cut -d' ' -f1)
+  if [ "$state $failures" = "running " ] ||
+    { [ "$state $failures" = "degraded mcelog.service" ] && grep -q AuthenticAMD /proc/cpuinfo; }; then
+    echo "ok   no unit failed during boot${failures:+, apart from $failures on an AMD processor}"
     return
   fi
   fail "the boot ended as '$state'"
   systemctl --failed --no-pager
-  for unit in $(systemctl --failed --no-legend --plain | cut -d' ' -f1); do
+  for unit in $failures; do
     journalctl --boot --no-pager --lines 30 --unit "$unit"
   done
 }
@@ -69,13 +73,24 @@ EOF
   ls -Zd /var/nix /nix /nix/store /nix/var/nix/daemon-socket
 }
 
+# What Fedora's own base is denied on every boot of this VM. Nothing here comes from this image:
+# bootupd reads the record that bootc install leaves on the disk, from a domain Fedora ships permissive;
+# and tuned runs bootc, whose probe for the right to set an unknown label is refused, as it should be.
+without_fedoras_own() {
+  grep -vE \
+    -e 'denied +\{ (getattr|read|open) \} for +pid=[0-9]+ comm="bootupctl" (path="/sysroot/|name=")\.bootc-aleph\.json" dev="[^"]+" ino=[0-9]+ scontext=system_u:system_r:bootupd_t:s0 tcontext=system_u:object_r:default_t:s0 tclass=file permissive=1$' \
+    -e 'denied +\{ mac_admin \} for +pid=[0-9]+ comm="chcon" capability=33 +scontext=system_u:system_r:tuned_t:s0 tcontext=system_u:system_r:tuned_t:s0 tclass=capability2 permissive=0$' \
+    -e '^type=SELINUX_ERR msg=audit\([0-9.:]+\): op=setxattr invalid_context="system_u:object_r:invalid_bootcinstall_testlabel_t:s0"$'
+}
+
 selinux_denials() {
-  denials=$({
+  records=$({
     ausearch --input-logs --message avc,user_avc,selinux_err --start boot --raw 2> /dev/null
     journalctl --boot --dmesg --no-pager --grep 'avc: +denied' 2> /dev/null
   } | grep -E 'denied|type=SELINUX_ERR')
+  denials=$(printf '%s\n' "$records" | without_fedoras_own)
   if [ -z "$denials" ]; then
-    echo "ok   SELinux denied nothing since boot"
+    echo "ok   SELinux denied nothing since boot, apart from $(printf '%s\n' "$records" | grep -c .) records Fedora's base causes"
   else
     fail "SELinux denied something since boot"
     printf '%s\n' "$denials"

@@ -117,7 +117,7 @@ Triggers: push to `main`, daily 04:00 UTC, manual dispatch (with a `bump` and a 
 1. **Bump (the daily run, or a manual run with `bump`; skipped while `HOLD` is committed; also whenever `base.lock` is missing or names another Fedora release than the Containerfile):** copy the current Fedora base into `ghcr.io/amamparo/os:base-<version>`, write `base.lock`, run `nix flake update`, commit locally. Fail if the upstream base or the locked nixpkgs is more than 10 days old, so a release that stopped receiving updates cannot hide behind fresh build dates.
 2. `just check`, then `nix flake check` (builds the Home Manager activation package).
 3. `podman build`, including lint and the image assertions.
-4. **VM test** on a deployed, labelled root: a disk-installed VM from `bcvk libvirt run`, running `tests/vm.sh`. Assert in this order: SELinux enforcing; read-only root; no unexpected failed units; `/nix` mounted and the daemon answering; user `aaron` created and exactly the `os-home` command run against the real config (Flatpak install and backup timer masked; the only failed unit allowed is the keyless sops unit); `ausearch -m avc` clean.
+4. **VM test** on a deployed, labelled root: a disk-installed VM from `bcvk libvirt run`, running `tests/vm.sh`. Assert in this order: SELinux enforcing; read-only root; no unexpected failed units; `/nix` mounted and the daemon answering; user `aaron` created and exactly the `os-home` command run against the real config (Flatpak install and backup timer masked; the only failed unit allowed is the keyless sops unit); no SELinux denial other than the ones Fedora's base causes by itself, which `tests/vm.sh` names.
 5. Push the bump commit (fast-forward only; a bot push starts no second run).
 6. Before anything is signed, a container of the image itself must refuse the two fixture tags (`test-unsigned`, `test-foreign-key`), each for its own reason, reading them without signing in as the laptop does: its own `policy.json`, registries.d entry, key and skopeo decide. Then sign and push with `podman push --sign-by-sigstore-private-key` to a unique tag `YYYYMMDD.<run>-<sha7>`, never overwritten, labelled with git revision and base digest, and read that image back the same way. Only then move `stable` with `skopeo copy --preserve-digests`: always on a push or the daily run, on a manual run only with `promote`.
 7. On failure (a run that ran out of time included), or while `HOLD` exists: open or update a GitHub issue, which emails you. A run that moves `stable` closes it.
@@ -267,7 +267,7 @@ Verify: `just check` passes; every rule fails on a deliberately broken fixture, 
 5. Before rebooting, confirm the staged deployment kept the installer's `rd.luks.*` kernel arguments. The stock deployment stays in GRUB as the way back.
 6. Reboot. Delete the temporary `/etc` trust files, then confirm `bootc upgrade --check` still verifies, which proves the `/usr/share` policy.
 
-**Go or no-go:** the Nix daemon and a small build work under enforcing SELinux, in the VM and on the device, with a clean `ausearch`. If it cannot be made to work within about one extra day, stop: TODO.md forbids weakening SELinux.
+**Go or no-go:** the Nix daemon and a small build work under enforcing SELinux, in the VM and on the device, with no SELinux denial other than the ones Fedora's base causes by itself ([decisions.md](decisions.md), Accepted limits). If it cannot be made to work within about one extra day, stop: TODO.md forbids weakening SELinux.
 
 From here the laptop follows `stable`, so every later phase lands on the real hardware after a reboot. Writes the rotation part of `keys.md`, `release-upgrade.md`, and the first draft of `rebuild.md` from what was actually typed.
 
@@ -280,7 +280,7 @@ From here the laptop follows `stable`, so every later phase lands on the real ha
 2. Port the workload: REAPER settings (seeded, not symlinked), Neovim with its language servers and plugin lock, GNOME extensions and keybindings, audio settings, the monitor configuration, and a fix for each hardware symptom that reproduced in Phase 1.
 3. Place the age key on the laptop; log in and let `os-home` apply.
 
-Verify: `nix flake check` green in CI; the VM test activates the real config as specified in CI step 4; on the device a clean `ausearch`; the whole Phase 1 checklist passes again on the finished image.
+Verify: `nix flake check` green in CI; the VM test activates the real config as specified in CI step 4; on the device no SELinux denial beyond Fedora's own; the whole Phase 1 checklist passes again on the finished image.
 
 **Phase 6. Proofs (laptop, about 1 day).**
 - OS: `bootc rollback`; booting the previous deployment from the GRUB menu; a switch to an older tag and back to `stable`; Nix still works after each.
@@ -333,7 +333,7 @@ Each proof goes into `docs/proofs.md` as a short redacted excerpt with its date 
 ## Verification
 
 - **Before anything is built (Phase 1):** the workload and hardware checklist on stock Silverblue.
-- **Every change:** `just check` locally, then the CI gate: flake check, image build with lint and assertions, VM boot on a deployed root with Home Manager activation and a clean SELinux audit log, signed push, verified pull of `stable`, both fixtures refused.
+- **Every change:** `just check` locally, then the CI gate: flake check, image build with lint and assertions, VM boot on a deployed root with Home Manager activation and no SELinux denial beyond Fedora's own, signed push, verified pull of `stable`, both fixtures refused.
 - **Once, on the device (Phases 3 to 6):** the `/usr/share` trust policy, Nix under enforcing SELinux, the Phase 1 checklist repeated on the finished image, every rollback path, signature enforcement, no self-reboot, drift reporting, the notification channels, the image-age alarm.
 - **Once, end to end (Phases 7 and 8):** restore drill, then a full rebuild from a blank disk with only the repo, the backup and the key.
 - **Ongoing:** the daily report and the Healthchecks timeout say whether hands-off is still working.

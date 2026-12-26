@@ -24,9 +24,12 @@ The owner types these on the laptop. Nothing from this repo is installed yet. Th
    systemctl is-enabled bootc-fetch-apply-updates.timer
    ls -ld /opt /usr/local
    rpm -q bootc systemd flatpak
+   sudo ausearch -m AVC,USER_AVC,SELINUX_ERR -ts boot
+   ls -Z /sysroot/.bootc-aleph.json
+   systemctl status mcelog --no-pager
    ```
 
-   The last three settle points the research could only read from a neighbouring image (see "Open questions" in [research-2026-12.md](research-2026-12.md)).
+   `systemctl is-enabled`, `ls -ld` and `rpm -q` settle points the research could only read from a neighbouring image (see "Open questions" in [research-2026-12.md](research-2026-12.md)). The last three show what stock Fedora is denied by SELinux, and what fails, on this device before anything from this repo is installed. Expected: a few denials for `chcon` from `tuned_t`, "No such file or directory", and mcelog running.
 
 3. **Install the trial apps** in user scope. They are throwaways, removed again in Phase 3.
 
