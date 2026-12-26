@@ -90,7 +90,12 @@ jobs:
           days_since() { echo $((($(date +%s) - $1) / 86400)); }
 
           # The digest comes from the copy itself: whoever can write to the registry can move the tag.
-          skopeo copy --preserve-digests --digestfile "$RUNNER_TEMP/base-digest" "docker://$upstream" "docker://$mirror"
+          # quay.io sometimes ends a download early, and skopeo's --retry-times does not retry that.
+          for attempt in 1 2 3; do
+            skopeo copy --preserve-digests --digestfile "$RUNNER_TEMP/base-digest" "docker://$upstream" "docker://$mirror" && break
+            [[ $attempt != 3 ]] || exit 1
+            sleep 30
+          done
           digest=$(< "$RUNNER_TEMP/base-digest")
           echo "$mirror@$digest" > base.lock
           created=$(skopeo inspect "docker://$IMAGE@$digest" | jq --raw-output .Created)
