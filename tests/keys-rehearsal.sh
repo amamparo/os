@@ -12,6 +12,7 @@ cp -R "$repo" "$copy"
 
 real=$(command -v podman || command -v docker)
 image=$(awk '$1 == "flake" { print $2 }' "$repo/tests/images")
+rehearsal_box=os-keys-rehearsal
 
 fake() {
   cat > "$FAKES/bin/$1"
@@ -59,15 +60,29 @@ fake open << 'FAKE'
 echo "$1" > "$FAKES/opened"
 FAKE
 
-# The one thing a rehearsal cannot do is get a token from Google, so the runtime
-# is wrapped: rclone's sign-in prints its usual line and leaves a made-up token.
+# The runtime is wrapped for two reasons. A rehearsal may run beside a real `just keys`,
+# so its container takes another name and publishes no port. And it cannot get a token
+# from Google, so rclone's sign-in prints its usual line and leaves a made-up token.
 fake "$(basename "$real")" << FAKE
 #!/bin/sh
+skip=false
+for arg in "\$@"; do
+  shift
+  if \$skip; then
+    skip=false
+    continue
+  fi
+  case \$arg in
+    --publish) skip=true ;;
+    os-keys) set -- "\$@" $rehearsal_box ;;
+    *) set -- "\$@" "\$arg" ;;
+  esac
+done
 case " \$* " in
   *"rclone config create"*)
     echo '2026/01/01 00:00:00 ERROR : Failed to open browser automatically (exec: "xdg-open": executable file not found in \$PATH) - please go to the following link: http://127.0.0.1:53682/auth?state=rehearsal'
     printf '[gdrive]\ntype = drive\nscope = drive.file\ntoken = {"access_token":"rehearsal","token_type":"Bearer","refresh_token":"rehearsal","expiry":"2026-01-01T00:00:00Z"}\n' |
-      "$real" exec --interactive os-keys sh -c 'cat > /keys/rclone.conf'
+      "$real" exec --interactive $rehearsal_box sh -c 'cat > /keys/rclone.conf'
     ;;
   *"rclone lsd"*) ;;
   *) exec "$real" "\$@" ;;
@@ -122,7 +137,7 @@ expect "a key reached the clipboard" grep -q "^AGE-SECRET-KEY-PQ-1" "$FAKES/note
 expect "the clipboard is emptied on the way out" test ! -s "$FAKES/clipboard"
 expect "no public half is recorded for a key nobody confirmed" test ! -e "$copy/.sops.yaml"
 expect "GitHub got nothing" test ! -e "$FAKES/secret-names"
-expect "the tool container is gone" test -z "$("$real" ps --all --quiet --filter name=os-keys)"
+expect "the tool container is gone" test -z "$("$real" ps --all --quiet --filter "name=$rehearsal_box")"
 
 echo "rehearsal 2 of 6: the keys alone, with the wrong thing copied back the first time"
 start_over
@@ -163,6 +178,6 @@ printf '%b' "y\n\n\n\n\n$answers" | must_finish
 expect "the key in the note unlocks all five secrets" test "$(unlocked_names)" = "$all_five"
 expect "GitHub got the passphrase" test -s "$FAKES/secret-SIGNING_PASSPHRASE"
 expect "the clipboard ends empty" test ! -s "$FAKES/clipboard"
-expect "the tool container is gone" test -z "$("$real" ps --all --quiet --filter name=os-keys)"
+expect "the tool container is gone" test -z "$("$real" ps --all --quiet --filter "name=$rehearsal_box")"
 
 echo "ok keys rehearsal: six runs behaved"

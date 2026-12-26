@@ -165,7 +165,8 @@ lock_secrets() {
     feed_box jq -e '((.access_token // "") != "") and ((.refresh_token // "") != "")' > /dev/null ||
     die "Google gave no lasting sign-in. Run this again."
   in_box rclone lsd gdrive: --config /keys/rclone.conf > /dev/null ||
-    die "Google signed in but then refused the connection. Run this again."
+    die "Google signed in, but Drive then refused the connection. The lines above say why.
+If they mention the Drive API, turn it on (docs/runbooks/keys.md, 'Getting the three things'), then run this again."
   say "Google Drive sign-in works."
 
   restic_password=$(random_password)
@@ -185,55 +186,63 @@ signing_key_in_place() {
   [[ $names == *SIGNING_KEY* && $names == *SIGNING_PASSPHRASE* ]]
 }
 
-command -v pbcopy > /dev/null || die "Run this on the Mac: it hands you the keys through the Mac clipboard."
-runtime=$(command -v podman || command -v docker) || die "This needs Docker. Install Docker Desktop, then run this again."
-"$runtime" info > /dev/null 2>&1 || die "Docker is not running. Start Docker Desktop, then run this again."
-gh api "repos/{owner}/{repo}/environments/$environment" --silent 2> /dev/null ||
-  die "GitHub did not answer for this repo's '$environment' environment. Check with: gh auth status"
+# Everything runs from a function, so bash has read the whole file before the first prompt:
+# an edit to this file while a run waits for the owner cannot change that run.
+main() {
+  command -v pbcopy > /dev/null || die "Run this on the Mac: it hands you the keys through the Mac clipboard."
+  runtime=$(command -v podman || command -v docker) || die "This needs Docker. Install Docker Desktop, then run this again."
+  "$runtime" info > /dev/null 2>&1 || die "Docker is not running. Start Docker Desktop, then run this again."
+  gh api "repos/{owner}/{repo}/environments/$environment" --silent 2> /dev/null ||
+    die "GitHub did not answer for this repo's '$environment' environment. Check with: gh auth status"
 
-if [[ -e $secrets_file && ! -e $recipients_file ]]; then
-  die "$secrets_file exists, but $recipients_file, the record of its key, is missing.
+  if [[ -e $secrets_file && ! -e $recipients_file ]]; then
+    die "$secrets_file exists, but $recipients_file, the record of its key, is missing.
 A new key made now would lock that file for good. Bring the record back with: git checkout $recipients_file"
-fi
-
-need_secrets_key=true
-need_signing_key=true
-need_secrets=true
-[[ -e $recipients_file ]] && need_secrets_key=false
-signing_key_in_place && need_signing_key=false
-[[ -e $secrets_file ]] && need_secrets=false
-
-if $need_secrets_key || $need_signing_key; then
-  say "Part 1 makes the keys and has you save each one in your password manager. Have it open. About 3 minutes."
-else
-  say "Part 1 is already done: the keys exist."
-fi
-
-if $need_secrets; then
-  say "Part 2 locks the backup settings into the repo. About 3 minutes. It needs three things from your Phase 0 accounts:"
-  echo "  - the Google client ID"
-  echo "  - the Google client secret"
-  echo "  - the Healthchecks ping URL"
-  read -r -p "Do you have all three in front of you? [y/N] " ready
-  if [[ $ready != [yY]* ]]; then
-    need_secrets=false
-    echo "Then part 2 waits for another day."
   fi
-else
-  say "Part 2 is already done: $secrets_file exists."
-fi
 
-if $need_secrets_key || $need_signing_key || $need_secrets; then
-  start_box
-  if $need_secrets_key; then make_secrets_key; fi
-  if $need_signing_key; then make_signing_key; fi
-  if $need_secrets; then lock_secrets; fi
-fi
+  need_secrets_key=true
+  need_signing_key=true
+  need_secrets=true
+  [[ -e $recipients_file ]] && need_secrets_key=false
+  signing_key_in_place && need_signing_key=false
+  [[ -e $secrets_file ]] && need_secrets=false
 
-say "These files hold only public or locked values. They are safe to commit, and need committing:"
-for file in "$recipients_file" "$public_key" "$secrets_file"; do
-  if [[ -e $file ]]; then echo "  $file"; fi
-done
-if [[ ! -e $secrets_file ]]; then
-  say "Still to do: part 2. Run 'just keys' again when you have the three things."
-fi
+  if $need_secrets_key || $need_signing_key; then
+    say "Part 1 makes the keys and has you save each one in your password manager. Have it open. About 3 minutes."
+  else
+    say "Part 1 is already done: the keys exist."
+  fi
+
+  if $need_secrets; then
+    say "Part 2 locks the backup settings into the repo. About 3 minutes. It needs three things, which you get from two websites:"
+    echo "  - the Google client ID and the Google client secret: the name and password of a small app"
+    echo "    that you register with Google, so the backups are allowed into your Google Drive"
+    echo "  - the Healthchecks ping URL: the address the laptop calls to say all is well,"
+    echo "    so Healthchecks.io can email you when it stops calling"
+    echo "Getting them takes about 20 minutes. The steps are in docs/runbooks/keys.md, under 'Getting the three things'."
+    read -r -p "Do you have all three in front of you? [y/N] " ready
+    if [[ $ready != [yY]* ]]; then
+      need_secrets=false
+      echo "Then part 2 waits until you have them."
+    fi
+  else
+    say "Part 2 is already done: $secrets_file exists."
+  fi
+
+  if $need_secrets_key || $need_signing_key || $need_secrets; then
+    start_box
+    if $need_secrets_key; then make_secrets_key; fi
+    if $need_signing_key; then make_signing_key; fi
+    if $need_secrets; then lock_secrets; fi
+  fi
+
+  say "These files hold only public or locked values. They are safe to commit, and need committing:"
+  for file in "$recipients_file" "$public_key" "$secrets_file"; do
+    if [[ -e $file ]]; then echo "  $file"; fi
+  done
+  if [[ ! -e $secrets_file ]]; then
+    say "Still to do: part 2. Get the three things (docs/runbooks/keys.md, 'Getting the three things'), then run 'just keys' again."
+  fi
+}
+
+main

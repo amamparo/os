@@ -21,7 +21,33 @@ One command, `just keys`, makes the two keys this repo needs and locks the backu
 ## Before you start
 
 - You are on the Mac, with Docker Desktop running and your password manager open.
-- Part 2 needs three things from the Phase 0 accounts: the Google client ID and client secret (Google Cloud console, your Desktop client) and the ping URL of your Healthchecks check. Without them, do part 1 now and part 2 another day.
+- Part 2 needs three things that you get from two websites. "Getting the three things" below has the steps, about 20 minutes. Without them, do part 1 now and part 2 another day.
+
+## Getting the three things
+
+Each one goes into your password manager as you get it, and none of them goes into a chat.
+
+### The Google client ID and client secret
+
+Your backups go to your Google Drive. Google lets a program into a Drive only when the program identifies itself as a registered app, so you register one of your own. The client ID is the app's public name, a long string ending in `.apps.googleusercontent.com`. The client secret is its password.
+
+1. In your browser, sign in to the Google account whose Drive should hold the backups, then open <https://console.cloud.google.com/auth/overview/personal>. Only the account that creates the app can ever use it, so check the account picture in the top right corner first.
+2. Choose the application type "Desktop app", leave "Use this client for an AI-powered agent" unticked, tick the Terms of Service box and click "Continue". Google creates a project called `personal-mode-app`.
+3. A box titled "OAuth client created" shows the Client ID and the Client secret. Save both at once, as a login item called `os google drive client`: the Client ID as the username, the Client secret as the password. Google shows the secret only this once.
+4. Open <https://console.cloud.google.com/apis/library/drive.googleapis.com>, check that the project named at the top is `personal-mode-app`, and click "Enable". Without this the app cannot talk to Drive at all.
+
+Keep the item after `just keys` has run: it is your only readable copy of the secret.
+
+### The Healthchecks ping URL
+
+Healthchecks.io is a website that expects a regular call from your laptop. It emails you when a call reports a failure, or when the calls stop. The ping URL is the address the laptop calls. Anyone who holds it can fake those calls, so it is kept like a password.
+
+1. Open <https://healthchecks.io/pricing/>, click "Sign Up" under the free "Hobbyist" plan, type your email address and click "Email Me a Link". Click the link in the email it sends. There is no password.
+2. The new account already holds one check, "My First Check", and already emails alerts to your address. Click the check. Use "(edit…)" beside its name to call it `os thinkpad`. Use "Change Schedule…" to set Period to 1 day and Grace Time to 1 day: an email after two days of silence.
+3. Under "How To Ping", copy the address that starts with `https://hc-ping.com/`. Save it as a secure note called `os healthchecks ping url`. Do not open the address in a browser: that counts as a call, and two days later Healthchecks would email you that the laptop went silent.
+4. Click "Integrations" in the top menu, then "Test!" on the email row. A test email should arrive shortly. If none comes, alerts need another route: say so before going on.
+
+These steps were read from Google's help pages, rclone's instructions and Healthchecks' source on 2026-12-26, and had not been clicked through when written. Correct this page where the sites differ.
 
 ## Run it
 

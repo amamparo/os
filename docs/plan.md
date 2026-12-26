@@ -239,7 +239,7 @@ About 9 to 13 working days in total. Rules for every phase:
 
 ### Now: up to the go/no-go (about 4 to 5 days)
 
-**Phase 0. Accounts (you, about 45 min).** Two-factor sign-in on GitHub. A Healthchecks.io account with one check; send a test alert and confirm the email arrives. A Google Cloud project in Personal mode with a Desktop client. Prune the manifest.
+**Phase 0. Accounts (you, about 45 min).** Two-factor sign-in on GitHub. A Healthchecks.io account with one check; send a test alert and confirm the email arrives. A Google Cloud project in Personal mode with a Desktop client. `docs/runbooks/keys.md` has the steps for those two accounts, under "Getting the three things". Prune the manifest.
 
 **Phase 1. Device trial on stock Silverblue (you, on the laptop, about half a day).** Nothing is built yet; this answers whether this hardware and workload are acceptable on image-based Fedora at all. It can run while I do Phase 2 on the Mac.
 1. Install Fedora Silverblue 45 from the ISO: automatic btrfs layout, encryption on, hostname `thinkpad`, user `aaron`. This wipes the disk.
