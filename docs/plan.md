@@ -10,7 +10,7 @@ Updated when a session ends. One phase per session.
 |---|---|
 | 0. Accounts | Not started (owner) |
 | 1. Device trial on stock Silverblue | Not started (owner) |
-| 2. Repo, local check, keys | In progress. Done 2026-12-26: docs, public GitHub repo, `just check` with its fixtures, hooks, minimal locked flake, keys runbook, the `main` ruleset, the `signing` environment. To do: the owner runs `docs/runbooks/keys.md` |
+| 2. Repo, local check, keys | In progress. Done 2026-12-26: docs, public GitHub repo, `just check` with its fixtures, hooks, minimal locked flake, `just keys` with its rehearsal and runbook, the `main` ruleset, the `signing` environment. To do: the owner runs `just keys` |
 | 3. Minimal image, pipeline, laptop switched | Not started |
 | 4. Health, drift, snapshots, holds | Not started |
 | 5. User layer and workload | Not started |
@@ -72,7 +72,7 @@ Every decision, who made it, and the limits accepted with it: [decisions.md](dec
 ### Repo layout
 
 ```
-TODO.md  AGENTS.md  CLAUDE.md(imports both)  README.md  justfile  bootstrap.sh
+TODO.md  AGENTS.md  CLAUDE.md(imports both)  README.md  justfile  bootstrap.sh  keys.sh
 Containerfile  base.lock  HOLD(only while frozen)
 rootfs/usr/...        host files, read-only under /usr (units, scripts, trust policy, tmpfiles)
 flake.nix flake.lock  Home Manager entry; copied into the image at /usr/share/os
@@ -253,7 +253,7 @@ Stop here if a must-have has no acceptable home. Otherwise the laptop stays on s
 **Phase 2. Repo, local check, keys (Mac, about half a day).**
 1. `git init`, create `amamparo/os` (public), apply the repo settings.
 2. Commit the skeleton: `TODO.md` unchanged, `AGENTS.md` (invariants and traps, not inventories), `docs/plan.md` (this plan), `docs/decisions.md` (including the two exceptions you granted to TODO.md's `fedora-init` rule: names, and the symptoms list), `docs/hardware.md`, `docs/research-2026-12.md` (dated facts with source URLs), `justfile`, `tests/`, hooks, and a minimal locked flake with an empty Home Manager config and its check.
-3. With you, from `docs/runbooks/keys.md` (tools run in containers): age key (recipient committed, key to the password manager); signing key pair (public key committed; private key and passphrase to the password manager and the GitHub Environment; local copies deleted); authorize Google once and keep the whole token; encrypt the restic password, Google client and token, and alert URL into `secrets/`.
+3. With you, by `just keys`, which `docs/runbooks/keys.md` describes (tools run in a container): age key (recipient committed, key to the password manager); signing key pair (public key committed; private key and passphrase to the password manager and the GitHub Environment; no copy written to disk); authorize Google once and keep the whole token; encrypt the restic password, Google client and token, and alert URL into `secrets/`.
 
 Verify: `just check` passes; every rule fails on a deliberately broken fixture, including a broken home module evaluated on the Mac.
 

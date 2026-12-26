@@ -34,7 +34,8 @@ These add to `TODO.md`; they repeat none of it.
 - A new rule or check ships with a fixture that fails it. Its script skips `tests/fixtures`, or the repo's own run would trip over the broken trees.
 - Secrets are sops files in JSON under `secrets/`: the `plaintext-secret` rule reads no other format.
 - The `flake` image stays on the Nix version Fedora ships, so the lock file is checked by the Nix that reads it on the laptop.
-- Keys and secret values are the owner's alone, handled from `docs/runbooks/keys.md`. Never ask for one, and never run that runbook's commands.
+- Keys and secret values are the owner's alone. The owner makes them with `just keys`, which `docs/runbooks/keys.md` describes. Never ask for one, and never run `just keys`, `keys.sh` or that runbook's commands.
+- `just keys-rehearsal` is the test for `keys.sh`. It runs on a scratch copy with throwaway keys, so you may run it, and it must pass after any change to `keys.sh`. It needs a container runtime on the host, so `just check` does not include it.
 
 ## Traps
 

@@ -1,128 +1,67 @@
 # Keys
 
-How the two keys and the secrets file are created, and the GitHub settings that guard them. Rotation is added in Phase 3 of [the plan](../plan.md).
+One command, `just keys`, makes the two keys this repo needs and locks the backup settings into it. This page says what that command does, what you will see, and what to do when it stops. Rotation is added in Phase 3 of [the plan](../plan.md).
+
+## What the keys are for
+
+- **The secrets key** opens `secrets/`. The repo is public, so the few passwords the laptop needs are stored in it locked. This key unlocks them. Rebuilding the laptop needs it, and your password manager holds the only copy.
+- **The image signing key** is how the laptop knows an OS image is yours. GitHub signs each image it builds with this key, and the laptop refuses an image without that signature. GitHub holds the working copy; your password manager holds a spare.
 
 | Thing | The private part lives in | The public part lives in |
 |---|---|---|
-| age key, which decrypts `secrets/` | The owner's password manager. From Phase 5 also `~/.config/sops/age/keys.txt` on the laptop | `.sops.yaml` |
-| Image signing key and its passphrase | The password manager and the GitHub Environment `signing` | `rootfs/usr/share/pki/containers/os.pub` |
-| Mechanism secrets: restic password, Google client and token, alert URL | `secrets/thinkpad.json`, encrypted to the age key | |
+| Secrets key (an age key) | The password manager, in the note `os secrets key`. From Phase 5 also `~/.config/sops/age/keys.txt` on the laptop | `.sops.yaml` |
+| Image signing key and its passphrase | The password manager, in the note `os image signing key`, and the GitHub Environment `signing` | `rootfs/usr/share/pki/containers/os.pub` |
+| Backup settings: restic password, Google client and token, alert URL | `secrets/thinkpad.json`, locked to the secrets key | |
 
 ## Rules
 
-- The owner types these commands in their own terminal. An agent never runs them. Do not run them through Claude Code's `!` prefix either: it copies the output into the session transcript.
-- No key, passphrase, token or URL from this page goes into a chat, an issue or a commit message.
-- Private files are written only to `/keys` inside the shell that `just keys-shell` opens. `/keys` is held in memory and is gone when that shell exits, so there is no local copy to delete afterwards.
-
-The commands below were run on 2026-12-26 with throwaway keys and dummy values. The Google approval in step 3 could not be tried without the real client: correct this page if a step turns out wrong.
+- You run `just keys` yourself, in the Terminal app. An agent never runs it. Do not run it through Claude Code's `!` prefix either: it needs a real terminal to ask you its questions.
+- No key, passphrase, token or URL goes into a chat, an issue or a commit message. The command never prints one, so there is nothing on screen to copy by mistake.
 
 ## Before you start
 
-- Steps 1 and 2 need nothing but the password manager.
-- Step 2 needs the `signing` environment to exist: see "GitHub settings" at the end.
-- Steps 3 and 4 need the Google Desktop client and the Healthchecks ping URL from Phase 0. They need no private key, so they can be done in a later shell. Do 3 and 4 in one sitting: step 4 uses the values step 3 leaves in the shell.
+- You are on the Mac, with Docker Desktop running and your password manager open.
+- Part 2 needs three things from the Phase 0 accounts: the Google client ID and client secret (Google Cloud console, your Desktop client) and the ping URL of your Healthchecks check. Without them, do part 1 now and part 2 another day.
 
-Open the shell from the repo. The first start downloads about 85 MB.
+## Run it
 
-```sh
-just keys-shell
-```
-
-The repo is the working directory inside it.
-
-## 1. The age key
+Open the Terminal app and type:
 
 ```sh
-age-keygen -o /keys/age.txt
-cat /keys/age.txt
+cd ~/git/os
+just keys
 ```
 
-Copy all three lines into the password manager. Then record the public half:
+It tells you what it is about to do and asks whether you have the three things for part 2. Answer `n` if you do not: it then does part 1 alone.
 
-```sh
-printf 'creation_rules:\n  - path_regex: ^secrets/\n    age: %s\n' "$(age-keygen -y /keys/age.txt)" > .sops.yaml
-```
+**Part 1, the keys, about 3 minutes.** For each of the two keys, the same thing happens:
 
-The recipient starts with `age1pq1` and is about 2,000 characters long. That is the post-quantum format, not a mistake.
+1. The key is put on your clipboard. Nothing secret appears on screen.
+2. You make a secure note in the password manager with the name the command gives, paste, and save. Press Enter.
+3. You copy the note's text back out of the password manager and press Enter. The command compares it with the key. This is the proof that the password manager really holds it, and until it passes nothing is written anywhere.
+4. The command empties the clipboard and records the public half of the key in the repo. For the signing key it also gives GitHub its copy.
 
-## 2. The image signing key
+If step 3 fails, you copied something else or the note lost part of the key. The command starts that key again from step 1.
 
-Generate a passphrase in the password manager first. skopeo asks for it.
+**Part 2, the backup settings, about 3 minutes.**
 
-```sh
-skopeo generate-sigstore-key --output-prefix /keys/os
-cat /keys/os.private
-mkdir -p rootfs/usr/share/pki/containers
-cp /keys/os.pub rootfs/usr/share/pki/containers/os.pub
-```
+1. Paste the three things, one at a time. Nothing shows as you paste; the command answers with how many characters it got.
+2. Your browser opens on a Google sign-in page. Sign in and approve. Google may first warn that it has not verified the app: the app is your own, so choose Continue. The page then says the sign-in succeeded and you can close it.
+3. The command checks the sign-in works, makes a password for the backups, and locks all of it into `secrets/thinkpad.json`. That backup password exists nowhere else: the secrets key is what recovers it.
 
-Copy the whole of `os.private` into the password manager, next to the passphrase. Leave it on the clipboard, then in a second terminal on the host, in the repo:
+When it ends it lists the files it made. They hold only public or locked values and need committing: `.sops.yaml`, `rootfs/usr/share/pki/containers/os.pub`, `secrets/thinkpad.json`.
 
-```sh
-pbpaste | gh secret set SIGNING_KEY --env signing
-gh secret set SIGNING_PASSPHRASE --env signing
-gh secret list --env signing
-```
+## When it stops
 
-The second command asks for the passphrase. The third shows names and dates only. On Linux, `wl-paste` takes the place of `pbpaste`.
+Run `just keys` again. It skips whatever is finished and redoes whatever is not. A key that was made but never confirmed is thrown away and made afresh, which is why the command says to replace a note left by an earlier try.
 
-## 3. Authorize Google Drive
+It refuses to make a new secrets key while `secrets/thinkpad.json` exists and `.sops.yaml` does not, because that file could then never be opened. `git checkout .sops.yaml` brings the record back.
 
-```sh
-read -rsp 'Google client ID: ' client_id; echo
-read -rsp 'Google client secret: ' client_secret; echo
-socat TCP-LISTEN:53683,fork,reuseaddr TCP:127.0.0.1:53682 &
-rclone config create gdrive drive scope=drive.file \
-  client_id="$client_id" client_secret="$client_secret" \
-  --config /keys/rclone.conf > /dev/null
-```
-
-rclone complains that it cannot open a browser and prints a link starting with `http://127.0.0.1:53682/auth`. Open it in the browser on this machine, sign in and approve. rclone listens only inside the container, which is why `socat` relays the browser's answer to it.
-
-Then check the token and keep all of it:
-
-```sh
-rclone lsd gdrive: --config /keys/rclone.conf
-google_token=$(rclone config dump --config /keys/rclone.conf | jq -r .gdrive.token)
-```
-
-No output and no error from `rclone lsd` means the token works: under the `drive.file` scope rclone sees only what it created, which is nothing yet.
-
-## 4. Encrypt the secrets
-
-```sh
-read -rsp 'Healthchecks ping URL: ' alert_url; echo
-restic_password=$(head -c 32 /dev/urandom | base64 -w0)
-mkdir -p secrets
-jq -n --arg restic_password "$restic_password" --arg google_client_id "$client_id" \
-  --arg google_client_secret "$client_secret" --arg google_token "$google_token" \
-  --arg alert_url "$alert_url" '$ARGS.named' |
-  sops encrypt --filename-override secrets/thinkpad.json /dev/stdin > secrets/thinkpad.json
-```
-
-If `/keys/age.txt` is still there from step 1, confirm what went in. This prints the length of each value, not the value:
-
-```sh
-sops decrypt secrets/thinkpad.json | jq 'map_values(length)'
-```
-
-Every length is above zero and `google_token` is in the hundreds. The restic password exists nowhere else: the age key is what recovers it.
-
-## 5. Leave and check
-
-```sh
-exit
-just check
-git status --short
-```
-
-`just check` is green, and the new files are `.sops.yaml`, `rootfs/usr/share/pki/containers/os.pub` and `secrets/thinkpad.json`. Nothing else is new.
-
-Then close the terminal window that showed the keys, and copy something harmless: the private keys are still in its scrollback and on the clipboard.
+If your clipboard is kept by a history tool, delete the two entries from its history afterwards.
 
 ## Changing one secret later
 
-Open `just keys-shell`, paste the age key back into memory, and set the value:
+This is by hand, since `just keys` only makes what is missing. `just keys-shell` opens a temporary shell that has the tools; its `/keys` folder is held in memory and is gone when you type `exit`. In that shell, paste the secrets key into memory, then set the value:
 
 ```sh
 cat > /keys/age.txt
@@ -130,11 +69,15 @@ read -rsp 'New value: ' value; echo
 printf '%s' "$value" | jq -Rs . | sops set --value-stdin secrets/thinkpad.json '["alert_url"]'
 ```
 
-End the paste for `cat` with Ctrl-D on a line of its own.
+After the first command, paste the line from the `os secrets key` note that starts `AGE-SECRET-KEY`, press Enter, then Ctrl-D. The name in the last command is the secret to change.
+
+## For whoever changes `keys.sh`
+
+`just keys-rehearsal` runs `keys.sh` on a scratch copy of the repo with throwaway keys and stand-ins for GitHub, the clipboard, the browser and Google. It takes a few minutes and an agent may run it. It cannot try the real Google approval: the first real run of part 2 is the proof of that step, so correct this page if it turns out different.
 
 ## GitHub settings
 
-These live outside the repo, so nothing reports it when they change. Read them back with:
+Already done on 2026-12-26; nothing here is a step. These settings live outside the repo, so nothing reports it when they change. Read them back with:
 
 ```sh
 gh api repos/amamparo/os --jq .security_and_analysis
@@ -144,7 +87,7 @@ gh api repos/amamparo/os/environments/signing/deployment-branch-policies
 
 Secret scanning and push protection were already enabled on 2026-12-26: GitHub turns them on for a public repository.
 
-`main` refuses force pushes and deletion, for the owner too. Created on 2026-12-26 with:
+`main` refuses force pushes and deletion, for the owner too. Created with:
 
 ```sh
 gh api --method POST repos/amamparo/os/rulesets --input - <<'EOF'
@@ -159,7 +102,7 @@ gh api --method POST repos/amamparo/os/rulesets --input - <<'EOF'
 EOF
 ```
 
-The `signing` environment hands its secrets only to workflow runs on `main`. Created on 2026-12-26 with:
+The `signing` environment hands its secrets only to workflow runs on `main`. Created with:
 
 ```sh
 gh api --method PUT repos/amamparo/os/environments/signing --input - <<'EOF'

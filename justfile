@@ -22,3 +22,11 @@ keys-shell:
       --env SOPS_AGE_KEY_FILE=/keys/age.txt \
       "$image" nix shell --inputs-from path:/src \
       nixpkgs#age nixpkgs#sops nixpkgs#skopeo nixpkgs#rclone nixpkgs#jq nixpkgs#socat
+
+# Make the keys and lock the secrets, guided step by step. Safe to run again: it skips what is done.
+keys:
+    @./keys.sh
+
+# Try `just keys` on a scratch copy with stand-ins for GitHub, the clipboard, the browser and Google.
+keys-rehearsal:
+    @tests/keys-rehearsal.sh
