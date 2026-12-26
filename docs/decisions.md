@@ -1,0 +1,54 @@
+# Decisions
+
+What has been decided, by whom, and the limits accepted with it. `TODO.md` holds the requirements these decisions serve. A session working in this repo does not reopen a decision by itself: it asks the owner. The reasoning behind them, including the comparison with the owner's older `fedora-init` setup, is in the Context section of [plan.md](plan.md).
+
+## The owner's decisions (2026-12-26)
+
+| Topic | Decision |
+|---|---|
+| User, host | `aaron`, `thinkpad` |
+| Laptop contents | Nothing on it needs keeping, so wiping is fine. Each destructive step is still shown and confirmed first |
+| Software list | Names only, taken once from `fedora-init`. No config or method ported |
+| Old hardware fixes | Symptoms list only: known problems are test items in [hardware.md](hardware.md), and fixes are written from scratch |
+| Backups | Google Drive, as the only off-machine copy for now |
+| Secrets key | One age key, kept in the owner's password manager |
+| Base image | Fedora's official Silverblue 45. The GHCR package is public, which cannot be undone |
+| User layer delivery | Ships inside the signed image and is applied at login after a reboot |
+| Firmware | Notify only. The owner applies it |
+| Disk unlock | LUKS passphrase at boot, no TPM enrolment |
+| herdr, Claude Desktop | Decided at build, after asking the owner |
+
+### Exceptions to TODO.md's `fedora-init` rule
+
+`TODO.md` says not to read, port from or model anything on `fedora-init`. The owner granted two exceptions. Both have been used and are closed:
+
+1. **Names only.** It was read once to list which apps, tools and host packages it installs. The result is the software manifest in [plan.md](plan.md).
+2. **Symptoms list.** Hardware problems it had already diagnosed on this machine are recorded in [hardware.md](hardware.md) as test items, with no code or config.
+
+The rule stands for everything else. Do not open `fedora-init` again.
+
+## Design decisions
+
+Made during planning, where the owner asked for a recommendation or `TODO.md` leaves the how open. The owner may change any of them.
+
+- **Host-level software:** only what must be on the host, and only from Fedora's own repositories: Nix and its daemon, Tailscale, snapper, GNOME extensions, fonts that Flatpak apps need, `jq` and `libnotify` if the base lacks them. A third-party repository is added only with the owner's say, because one broken vendor repo fails the daily build. No Docker Engine (Podman is in the base; `docker` becomes an alias). No libvirt/KVM (the Atomic base excludes qemu; VM tests run in CI).
+- **Secrets:** sops-encrypted files in the repo hold only what a rebuild needs to reach the backup: restic password, Google OAuth client and token, alert URL. Personal secrets (SSH keys, tokens, browser logins) live in the home directory and return with the backup. Ciphertext in a public repo is harvestable forever, so the age key is post-quantum (age 1.4 or later).
+- **Gate:** no pull requests, no staging branch. A push to `main` builds, tests, and only then signs and moves the `stable` tag. The laptop accepts nothing unsigned from this repo's registry.
+- **The base is pinned through a mirror.** A daily bot commit copies the current Fedora base into this repo's registry and records its digest in `base.lock`, next to `flake.lock`. Every image then maps to one commit with pinned inputs, a push build never picks up a surprise base, and a bad base can be reverted like any commit.
+- **Drift is reported, never auto-removed,** and "anything the repo doesn't know about" is read as the classes listed under Drift report in the plan: software, units, settings. App data is state, covered by snapshots and backup. NixOS would make undeclared apps vanish; `TODO.md` says report. For Flatpaks, `uninstallUnmanaged = true` is the one-line change if the owner prefers convergence.
+- **No automatic rollback on failed boot.** greenboot reboots the machine by itself and has open reliability bugs. Recovery is the GRUB menu, then `bootc rollback`.
+- **Rollback never swaps the home directory.** State restore is a selective copy out of a read-only snapshot, with the live copy moved aside first, so documents and recent work cannot be discarded.
+- **Defaults where hands-off and rollback depth trade:** Flatpaks auto-update unpinned, so going back to an old app version is best effort (Flathub prunes old builds); snapshots hourly, kept 24 hourly, 7 daily, 4 weekly; restic keeps 7 daily, 4 weekly, 12 monthly; two OS deployments locally plus one pinned known-good.
+
+## Accepted limits
+
+- **Cost.** About 9 to 13 working days to build, roughly 3 of them the owner's own hands on the laptop. Upkeep is an estimate, not a measurement: 1 to 3 hours a month for red CI runs, plus two release bumps a year. A host change takes a CI run (about 20 minutes) and a reboot.
+- **The gate is not the hardware.** CI catches build, boot, SELinux and activation failures. It does not catch desktop-session bugs. For those the gain is a five-minute rollback, not prevention.
+- **The GitHub account and the signing key become as powerful as root on the laptop.**
+- The Fedora base is trusted over TLS only; upstream does not sign it.
+- A public image that keeps Fedora branding is outside the letter of Fedora's Remix guidance. The README says it is a personal build, not provided by Fedora.
+- "Only installs images it can verify" holds for this repo's registry namespace. The catch-all registry scope stays open because Podman and toolbox need it, so a hand-typed `bootc switch` to another registry would work. It shows up as drift.
+- The policy must match by repository so that `stable` can move, which also lets an older image signed by this repo be replayed.
+- Anything that updates itself inside the home directory (a vendor installer, DAW extensions) sits outside every generation. It is listed in the drift report and covered by snapshots, not pinned.
+- Google Drive is the only backup destination (risks under Backup in the plan). Firmware and the bootloader have no rollback.
+- **Exit.** If a go/no-go fails: reinstall Workstation and run `fedora-init`, about a day. Its fresh-install path on today's Fedora is itself unproven.

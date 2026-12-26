@@ -1,0 +1,338 @@
+# Plan: `amamparo/os`, a self-running, rebuildable ThinkPad
+
+Voice: written by the planning session to the owner. "You" is the owner; "I" is the agent doing the work.
+
+## Status
+
+Updated when a session ends. One phase per session.
+
+| Phase | State |
+|---|---|
+| 0. Accounts | Not started (owner) |
+| 1. Device trial on stock Silverblue | Not started (owner) |
+| 2. Repo, local check, keys | In progress. Done 2026-12-26: docs, public GitHub repo. To do: repo settings, `justfile`, tests, hooks, minimal flake, keys |
+| 3. Minimal image, pipeline, laptop switched | Not started |
+| 4. Health, drift, snapshots, holds | Not started |
+| 5. User layer and workload | Not started |
+| 6. Proofs | Not started |
+| 7. Backup and restore drill | Not started |
+| 8. Rebuild drill | Not started |
+
+## Context
+
+The goal behind `TODO.md`, in your words: get the ethos of NixOS without moving off Fedora. The TODO spells that out as a north star: the ThinkPad T14 (Intel, Fedora 45, GNOME 51) is fully described by one public repo, updates itself, can always go back, and reports drift.
+
+This plan rests on:
+
+- a verified research pass dated 2026-12-26/27 (Fedora 45 and GNOME 51 post-date model training, so every load-bearing claim was re-checked against primary sources);
+- the conversation that produced TODO.md, which you pasted, and your answers in this session;
+- one adversarial review of the draft (TODO coverage, technical correctness, executability, NixOS fidelity);
+- a comparison against `fedora-init` by three independent assessors (for, against, cost), 2026-12-26.
+
+**Is it worth replacing `fedora-init`?** All three assessors said yes, but not as first drafted.
+
+- Ansible on a mutable host cannot gain atomic OS generations, pinned inputs, removal when a line is deleted, or a test gate that is not the laptop. Those are the NixOS properties you asked for.
+- About 70% of the north-star gain (backup, home snapshots, alerts, drift report) does not depend on the host model. The image buys the rest, at the price of a daily pipeline to keep alive.
+- The draft was ordered wrong (device and workload tested last) and underpriced (about 5 days; assessors priced it at 8 to 15).
+
+What that changed here:
+
+- **Device first.** You are fine wiping the laptop, so it goes to stock Silverblue at the start and the real workload (audio, gaming, IDEs) is tried before anything is built.
+- **The laptop follows `stable` from the first minimal image on,** so each later piece is proven on the hardware as it lands.
+- **Honest size:** about 9 to 13 working days, with a phase for porting the workload.
+- **Known hardware symptoms** from the old setup are carried as test items.
+
+Facts that shaped the design:
+
+- The official base `quay.io/fedora/fedora-silverblue:45` is unsigned and rebuilt daily, and a superseded digest stops being pullable within about a day. A copy in our own registry does not expire.
+- The stock `bootc-fetch-apply-updates.service` runs `bootc upgrade --apply`, which reboots. It is disabled on Silverblue 45 and must stay disabled.
+- The host cannot verify GitHub keyless signatures, and cosign 3's default format is unreadable to it. podman's own sigstore key support avoids both.
+- Fedora 45 packages Nix (2.35.6). `/nix` on a read-only root under enforcing SELinux has no documented recipe: it is the first thing to prove.
+- Stock Silverblue's only OS updater is GNOME Software's rpm-ostree plugin, which would compete with ours.
+
+## Decisions
+
+Every decision, who made it, and the limits accepted with it: [decisions.md](decisions.md). Reopening one is the owner's call.
+
+## NixOS ethos, mapped
+
+| NixOS | Here | Where it falls short |
+|---|---|---|
+| One config describes the system | `Containerfile`, `rootfs/` and the flake in one repo, plus a committed list of machine facts the health check asserts | Two languages, by TODO.md's split; installer choices are runbook steps |
+| Pinned inputs | `flake.lock` pins nixpkgs, `base.lock` pins the Fedora base; one daily bot commit bumps both | RPMs we add, Flatpak apps and runtimes float to latest |
+| A generation is system plus user config, switched atomically | One signed image, tagged with date and commit, carries the OS and the Home Manager flake | The user closure is fetched at login: it needs network, and the two layers can be a generation apart for a while. A change needs CI and a reboot |
+| Generations you can list, boot, roll back to | `just generations`; current and previous in GRUB, one pinned known-good, every older one by tag; Home Manager generations for 90 days | Beyond the local three needs the registry and the network |
+| See what a switch changes | `just diff`: packages between booted and staged image, closures between Home Manager generations | Package level only |
+| Try before committing | `just home-try`, `just build`, CI boots every image in a VM, and a manual run can publish a signed tag without moving `stable` to try on the device | An OS change cannot be tried live; the CI VM is not the hardware |
+| Undeclared state does not survive | `/usr` is read-only; a dconf key dropped from the config is reset; the listed drift classes are reported | Reported, not removed; `/etc` and `/var` stay mutable |
+| Rebuild anywhere from the config | The rebuild runbook, proven in Phase 8 | Also needs the published image, a Fedora ISO, cache.nixos.org, Flathub and the backup |
+
+## Architecture
+
+### Repo layout
+
+```
+TODO.md  AGENTS.md  CLAUDE.md(imports both)  README.md  justfile  bootstrap.sh
+Containerfile  base.lock  HOLD(only while frozen)
+rootfs/usr/...        host files, read-only under /usr (units, scripts, trust policy, tmpfiles)
+flake.nix flake.lock  Home Manager entry; copied into the image at /usr/share/os
+home/*.nix            packages, shell, dconf, flatpaks, secrets, backup, drift allowlist
+secrets/  .sops.yaml  sops-encrypted mechanism secrets
+tests/                repo rules, script unit tests with fixtures, VM assertions
+docs/                 plan.md, decisions.md, hardware.md, research-2026-12.md, proofs.md,
+                      runbooks/{keys,rebuild,rollback,restore,release-upgrade}.md
+.github/workflows/publish.yml
+```
+
+### Layer 1: OS image
+
+- `FROM` the mirrored base at the digest in `base.lock`.
+- One `dnf5` layer adds the host packages and removes `gnome-software-rpm-ostree`, so GNOME Software can never touch the OS. Nothing goes in `/opt` or `/usr/local` (both are links into `/var` and would never update). The build ends with `RUN bootc container lint`. Stock kernel, shim and GRUB; no kernel modules, no UKI, so Secure Boot is untouched.
+- **Nix:** the image contains the `/nix` directory, a `nix.mount` unit binding `/var/nix` onto it, tmpfiles for the store directories, and `nix-daemon.service` enabled (the socket unit is the one SELinux denies). No SELinux module unless a test shows denials. Nothing from the store is ever installed as a system unit.
+- **Trust:** `policy.json` (default `reject`; `ghcr.io/amamparo` requires our sigstore key with `signedIdentity: matchRepository`), a `registries.d` entry with `use-sigstore-attachments: true`, and the public key, all under `/usr/share`. No copies in `/etc`, so a key rotation always arrives with an image.
+- **Updates:** our own `os-update.service` (`bootc upgrade --quiet`, stage only) and timer. A build assertion fails the image if any enabled unit contains `--apply` or the stock bootc timer is enabled. `fwupd-refresh.timer` is enabled for firmware metadata.
+- **Health:** one root unit, `os-health` (daily, at boot, on `bootc-status-updated.target`, and when a repo-owned unit fails), writes `/run/os/health.json`: failed units, finalization failures, staged update, age of the image and of its pinned inputs, days to Fedora's `SUPPORT_END`, host drift, pending firmware, bootloader state, snapshot layout, holds, new SELinux denials, and the machine facts (SELinux enforcing, Secure Boot on, root encrypted, home on its own subvolume). Root units only write this file, so no username is baked into the image.
+- **Snapshots:** a root-owned snapper timeline on the home subvolume, hourly. A first-boot unit creates `.snapshots`.
+- **Hold:** `/var/lib/os/hold` (with a reason) stops both `os-update` and `os-home`. It lives in `/var`, so it survives a rollback, and the report nags daily while it exists.
+- Units that need the network skip when offline (`ExecCondition`), so being offline is not a failure. Units that only make sense on a deployed host are conditioned on it.
+
+### Layer 2: user environment
+
+- Home Manager `release-26.11` on `nixos-26.11`, `targets.genericLinux.enable` (never its GPU option: it needs sudo and creates undeclared root state). The flake exposes the pinned `home-manager` CLI and `checks.x86_64-linux.home`, so `nix flake check` is the gate. A lock that does not match `flake.nix` fails the check; nothing re-resolves it at run time.
+- **Delivery:** a user unit shipped in the image, `os-home`, runs at login: if `/usr/share/os/REVISION` differs from the last applied stamp and no hold exists, it runs `nix run /usr/share/os#home-manager -- switch --flake /usr/share/os#%u`. It retries hourly; a mismatch that lasts a day while online counts as a failure.
+- **Apps:** nix-flatpak, user scope, Flathub remote, daily auto-update, `uninstallUnmanaged = false`. GNOME Software's `download-updates` is set false so there is one Flatpak updater.
+- **Settings:** `dconf.settings` with explicit keys. Login shell stays the host's bash; the terminal starts zsh from Nix.
+- **Editor tooling:** language servers and parsers come from nixpkgs and plugin versions from a committed lock file, so nothing downloads itself outside a generation.
+- **Secrets:** sops-nix with `sops.age.keyFile = ~/.config/sops/age/keys.txt`; a sops template renders the backup environment file.
+- **Retention:** `nix.gc.automatic` with default options (unreachable paths only) and `services.home-manager.autoExpire` at 90 days, so garbage collection cannot eat rollback depth.
+- **Not committed (public repo):** git identity, SSH host lists, anything work-specific. They live in untracked include files in your home and return with the backup.
+- **Trap, sandbox:** a Home Manager file is a symlink into `/nix/store`, which a Flatpak sandbox cannot see. Declared config for a Flatpak app needs a per-app read-only `/nix/store` override or a real file written at activation.
+- **Trap, files apps rewrite** (DAW, editor, IDE and Claude Code settings): never a store symlink. They are seeded once or merged at activation, and their live state is covered by snapshots.
+
+### CI: `publish.yml`
+
+Triggers: push to `main`, daily 04:00 UTC, manual dispatch (with a `promote` switch). Never `pull_request` or `pull_request_target`, so a fork cannot reach the signing key. Runner `ubuntu-26.04`, actions pinned by commit SHA, `permissions: contents, packages, issues: write`, one `concurrency` group without cancellation, signing key in a GitHub Environment restricted to `main`. One job:
+
+1. **Bump (schedule only, skipped while `HOLD` is committed):** copy the current Fedora base into `ghcr.io/amamparo/os:base-<version>`, write `base.lock`, run `nix flake update`, commit locally. Fail if the upstream base or the locked nixpkgs is more than 10 days old, so a release that stopped receiving updates cannot hide behind fresh build dates.
+2. `just check`, then `nix flake check` (builds the Home Manager activation package).
+3. `podman build`, including lint and the image assertions.
+4. **VM test** on a deployed, labelled root. Assert in this order: SELinux enforcing; read-only root; no unexpected failed units; `/nix` mounted and the daemon answering; user `aaron` created and exactly the `os-home` command run against the real config (Flatpak install and backup timer masked; the only failed unit allowed is the keyless sops unit); `ausearch -m avc` clean.
+5. Push the bump commit (fast-forward only; a bot push starts no second run).
+6. Sign and push with `podman push --sign-by-sigstore-private-key` to a unique tag `YYYYMMDD.<run>-<sha7>`, never overwritten, labelled with git revision and base digest. Pull it back under the repo's own `policy.json`. If `promote`, move `stable` with `skopeo copy --preserve-digests`, pull `stable` under the policy, and confirm the two fixture tags (`test-unsigned`, `test-foreign-key`) are refused.
+7. On failure, or while `HOLD` exists: open or update a GitHub issue, which emails you.
+
+Tags are never pruned: they are the generation history. Repo settings: secret scanning with push protection, gitleaks in a pre-commit hook and in `just check`, `main` blocks force pushes and deletion, two-factor sign-in on the account.
+
+### Updates, layer by layer
+
+| Layer | Updater | Reboot | If it fails |
+|---|---|---|---|
+| OS, host packages | daily bot bump and build; `os-update` stages | yours | report at once; image-age alarm |
+| CLI tools, dotfiles, settings | same bot bump; applied by `os-home` | arrives with the image | report at once; mismatch alarm |
+| GUI apps | nix-flatpak daily timer | no | report at once |
+| Backup | restic daily timer | no | report: no good backup in 3 days |
+| Firmware | `fwupd-refresh.timer`; report lists pending | you apply | report |
+| Bootloader (shim, GRUB) | Fedora's `bootloader-update.service`, automatic | no | health check watches it |
+| Fedora and nixpkgs release | you, about twice a year: a one-line change each, through the same gate | yours | report warns 30 days before `SUPPORT_END`; CI fails on stale inputs |
+
+The last row is the one update that is not automatic, as on NixOS, where a channel bump is also a deliberate edit.
+
+**How a Fedora security patch reaches the laptop.** `base.lock` pins the base without freezing it: it moves every day unless `HOLD` is committed.
+
+1. Fedora rebuilds its Silverblue 45 base every day with all current updates.
+2. Our 04:00 UTC run copies that day's base into our registry, bumps `base.lock`, rebuilds the image on it (the RPMs we add are fetched fresh too), tests, signs, and moves `stable`.
+3. `os-update` checks every 6 hours and stages the new image.
+4. Your next reboot applies it.
+
+Worst case from a Fedora update to "staged on the laptop" is about two days. The report escalates when a staged image has waited more than 7 days for a reboot. For something urgent: start the workflow by hand, then `just update` (stages now) and reboot. If the daily run goes red, updates stop arriving: the GitHub issue tells you at once and the laptop's image-age alarm fires after 5 days.
+
+### Day to day: changing the machine means changing the repo
+
+| You want | You do | Reboot |
+|---|---|---|
+| A CLI tool, dotfile, desktop setting or GUI app | Edit `home/`, run `just home-try` (applies the local checkout now), push | no |
+| Something on the host (driver, daemon, system package) | Edit `Containerfile` or `rootfs/`, push; CI takes about 20 minutes, `os-update` stages it | yes |
+| To try something once | `nix shell nixpkgs#thing` or a toolbox; nothing to clean up | no |
+
+After `just home-try` the report shows the user layer as "ahead of the image" until you boot an image built from the same commit. It becomes drift only if the checkout stays dirty or unpushed for more than a day.
+
+### Telling you
+
+- **One user unit, `os-report`** (at login, daily, and whenever `health.json` changes or a repo-owned user unit fails), merges host health with the user-layer checks.
+- **Two levels.** A failure raises a critical desktop notification and pings Healthchecks `/fail` with the summary. Drift raises one normal notification when the set of drift items changes and rides in the body of a success ping. "Update ready, reboot when convenient" appears once per staged image.
+- **Off-machine:** one Healthchecks.io check. Explicit failures alert at once; the missed-ping timeout (start at 2 days) covers a laptop that cannot run at all.
+- **CI:** the GitHub issue, plus the laptop's own image-age alarm (older than 5 days), which also covers a disabled schedule, a registry outage and a dead signing key.
+
+### Rollback paths (each proven once in Phase 6)
+
+| What | Immediate | Durable | Limit |
+|---|---|---|---|
+| OS, boots but broken | `just os-rollback`: sets the hold, `bootc rollback`, you reboot | by cause, below | previous deployment |
+| OS, does not boot | pick the previous entry in the GRUB menu, then `just os-rollback` | by cause, below | previous deployment |
+| OS, further back | `bootc switch --enforce-container-sigpolicy …:<tag>`, later back to `stable` | by cause, below | any tag ever published |
+| Tools, dotfiles, settings | `just home-rollback`: sets the hold, `home-manager switch --rollback` | by cause, below | generations expire after 90 days |
+| App version | `flatpak update --user --commit=…` plus `flatpak mask` | pin `commit=` in the repo | best effort: Flathub prunes |
+| App settings and state | `just restore-app <id> <snapshot>`: moves the live directory aside, reflink-copies from the snapshot | restic restore into a side directory | snapshot and restic retention |
+| Firmware, bootloader | none | none | accepted |
+
+Durable, by cause, then `just release` clears the hold:
+
+- **Your own commit:** `git revert`; CI publishes the fix.
+- **A bump (base or nixpkgs):** revert the bump commit and commit `HOLD`, so the next daily run does not bump again; remove `HOLD` when upstream is fixed. The issue nags while it exists.
+- **An RPM we add:** pin its version in the Containerfile.
+
+After an OS rollback `/etc` reverts to that deployment's copy and `/var` (home, Nix store) stays. The test therefore includes running Nix against the store after rolling back.
+
+### Drift report
+
+- **Host:** `ostree admin config-diff` minus a committed allowlist (this also catches enabled or masked units); layered or overridden packages; `usr-overlay`; tracked image reference other than `stable`; changed kernel arguments; anything in `/var/usrlocal` or `/var/opt`; system-scope Flatpaks; a `policy.json` in `/etc` or root's home; pins and holds.
+- **User:** `nix profile` entries beyond Home Manager; undeclared Flatpaks, remotes, overrides and masks; declared dconf keys whose value differs, and undeclared keys under the GNOME desktop, shell and mutter paths; user-installed GNOME extensions; executables in `~/.local/bin`; autostart entries; user units not from the image or Home Manager; `mise` and `uv` global tools against the declared list; toolbox and Podman containers (listed).
+- One allowlist file in the repo, tuned in Phases 4 to 6.
+
+### Backup and restore (Google Drive)
+
+- restic 0.20 from nixpkgs through its rclone backend, declared with Home Manager `services.restic` as one user job: backup, forget and prune, then `check --read-data-subset` and `rclone dedupe --dedupe-mode list` (any output is a failure; an open restic issue reports duplicate folders on Drive that `check` misses). `initialize = false`, because a silent re-init could start an empty second repository; the repository is created once by hand.
+- rclone gets its remote only from `RCLONE_CONFIG_GDRIVE_*` variables in the sops-rendered environment file, with `RCLONE_CONFIG=/dev/null`, so no writable config file exists. The stored token is the whole JSON rclone produced.
+- Google side: your own Cloud project in **Personal** mode, a Desktop client, scope `drive.file`. This avoids the 7-day token expiry of test apps. restic must create the folder itself.
+- Scope: `/var/home/aaron` minus caches, user Flatpak binaries, container storage and tool installs the repo reproduces. Wi-Fi passwords, fingerprints, Bluetooth pairings and the Tailscale login are system state: the rebuild runbook lists them as manual re-enrolment.
+- **Risks of Drive as the only destination:** whoever holds the laptop's token can permanently delete the repository; a Google account suspension removes the only off-machine copy; `drive.file` ties the repository to one OAuth client (if Google deletes the client, recovery is a new client with the full `drive` scope, written into the restore runbook); pruned data sits in Drive's trash for 30 days, counts against quota (the 15 GB free tier is shared with Gmail and Photos, so audio projects probably need paid storage), and can only be emptied by hand in the web UI. A `restic copy` to a USB disk is the real mitigation; it needs your hands and is listed under Later.
+
+### Fast local check
+
+`just check`: one command on the Mac, the laptop and CI, tools run from pinned containers (docker or podman). hadolint, shellcheck, actionlint, JSON/TOML/YAML validity, `nix flake check --no-build --all-systems`, script unit tests against fixtures, gitleaks, and the repo rules: no `--apply` in any unit; every repo-owned unit triggers the report on failure; no `pull_request` trigger; `matchRepository` present in the policy; every file under `secrets/` is sops-encrypted; lock files in step with their sources. A pre-push hook runs it. Green means safe to push; only CI's gate decides what reaches the laptop. `just build` on the laptop (podman build with `bootc container lint`) is the deeper local check.
+
+## Software manifest (names only, from `fedora-init` on GitHub at 2026-11-08; prune on review)
+
+Availability checked 2026-12-26 against Flathub and Fedora 45's package index.
+
+| Name | Home | Why there |
+|---|---|---|
+| Brave, GIMP, Steam, qpwgraph, Extension Manager, Podman Desktop | Flatpak | GUI apps, all on Flathub |
+| REAPER | Flatpak, if the Phase 1 trial passes | The Flathub build is community-packaged. If plugins or latency fail in the sandbox: the vendor build in your home (self-updating, so listed as drift) or dropped, your call |
+| IntelliJ IDEA, VS Code | Flatpak, if the Phase 1 trial passes | Must reach the host shell, Nix tools and Podman from the sandbox. Fallback is asked about: each needs a vendor repo in the image build |
+| Ghostty | Decided at the trial | Not on Flathub and not in Fedora 45. Either a third-party (COPR) repo in the image build, or the stock terminal |
+| Claude Desktop, herdr (app and CLI) | Decided at build | I look up what exists and ask you first |
+| Claude Code | Home Manager | From nixpkgs, so the repo decides its version |
+| bat, btop, eza, fd, fzf, gitleaks, jq, just, ripgrep, uv, vim, yq, zoxide, git-delta, lazygit, gh, AWS CLI, mise, podman-tui, zsh, git, Neovim with its language servers, Clojure CLI with a JDK | Home Manager | CLI tools. mise's global tools are declared with exact versions |
+| Tailscale, snapper, `steam-devices` if a controller needs it | Image | Fedora's own packages: a host daemon, a root btrfs tool, udev rules |
+| GNOME extensions: AppIndicator, no-overview | Image RPM | Packaged by Fedora 45, versioned with GNOME Shell |
+| GNOME extensions: Blur my Shell, window snapping | Held back | Blur my Shell is v73 in Fedora 45 and stalls login below v75: added when Fedora ships v75 or later. Window snapping is not packaged: asked about first |
+| Fingerprint login, PipeWire JACK and `pw-*` tools | Base | In Silverblue 45 by manifest; add only what the device test shows missing |
+| RPM Fusion codecs and Intel driver, TLP, btrfs-assistant | Not added | Flatpaks carry codecs; the base ships power management; a root GUI on the host is against the Flatpak rule. Add only if a device test fails or you ask |
+
+The local clone of `fedora-init` is three months behind GitHub and stays unread from here on.
+
+## Known hardware symptoms
+
+Problems seen on this T14 under the old setup are test items. They are listed with the device checklist in [hardware.md](hardware.md).
+
+## Phases
+
+About 9 to 13 working days in total. Rules for every phase:
+
+- At the start of a session I ask for a go-ahead to commit and push for that phase.
+- Every destructive or boot-changing command on the laptop (wipe, `bootc switch`, `bootc rollback`, reboot, uninstall, restore) is shown first and waits for your yes, even though you have said the laptop's contents do not matter. The `just` recipes that do such things confirm too. This is an `AGENTS.md` invariant.
+- One phase per session. `docs/plan.md` carries a status line per phase, updated when a session ends.
+- Until Claude Code is on the laptop (it arrives with Home Manager in Phase 5), you type the commands there.
+- Until Phase 7 is done there is no backup: keep nothing on the laptop you cannot lose.
+
+### Now: up to the go/no-go (about 4 to 5 days)
+
+**Phase 0. Accounts (you, about 45 min).** Two-factor sign-in on GitHub. A Healthchecks.io account with one check; send a test alert and confirm the email arrives. A Google Cloud project in Personal mode with a Desktop client. Prune the manifest.
+
+**Phase 1. Device trial on stock Silverblue (you, on the laptop, about half a day).** Nothing is built yet; this answers whether this hardware and workload are acceptable on image-based Fedora at all. It can run while I do Phase 2 on the Mac.
+1. Install Fedora Silverblue 45 from the ISO: automatic btrfs layout, encryption on, hostname `thinkpad`, user `aaron`. This wipes the disk.
+2. Record the facts: `findmnt /var/home`, `btrfs subvolume list /`, `getenforce`, `mokutil --sb-state`, `mokutil --db --short`. Read-only; no firmware is flashed.
+3. Add Flathub in user scope and install by hand, as throwaways: REAPER, Steam, IntelliJ IDEA, VS Code, Brave.
+4. Work through the checklist in [hardware.md](hardware.md) and fill in its result column.
+5. Each failure gets a named home with your say: an image package, a vendor build in your home, or dropped. Ghostty's home is decided here too.
+
+Stop here if a must-have has no acceptable home. Otherwise the laptop stays on stock Silverblue until Phase 3.
+
+**Phase 2. Repo, local check, keys (Mac, about half a day).**
+1. `git init`, create `amamparo/os` (public), apply the repo settings.
+2. Commit the skeleton: `TODO.md` unchanged, `AGENTS.md` (invariants and traps, not inventories), `docs/plan.md` (this plan), `docs/decisions.md` (including the two exceptions you granted to TODO.md's `fedora-init` rule: names, and the symptoms list), `docs/hardware.md`, `docs/research-2026-12.md` (dated facts with source URLs), `justfile`, `tests/`, hooks, and a minimal locked flake with an empty Home Manager config and its check.
+3. With you, from `docs/runbooks/keys.md` (tools run in containers): age key (recipient committed, key to the password manager); signing key pair (public key committed; private key and passphrase to the password manager and the GitHub Environment; local copies deleted); authorize Google once and keep the whole token; encrypt the restic password, Google client and token, and alert URL into `secrets/`.
+
+Verify: `just check` passes; every rule fails on a deliberately broken fixture, including a broken home module evaluated on the Mac.
+
+**Phase 3. Minimal image, whole pipeline, laptop switched (Mac, CI and laptop, 2 to 3 days).** Go or no-go for the whole design.
+1. Containerfile with Nix, the trust files and `os-update`; the complete `publish.yml`; the two fixture tags.
+2. Establish what the CI VM proves: `bcvk ephemeral` is tried, and if it is not enforcing on a labelled, deployed root, the test moves to a disk-installed VM (`bcvk to-disk` or libvirt).
+3. Pipeline checks: a green run; `stable` is signed and pulls under the policy; both fixtures are refused; a deliberately failing commit leaves `stable` unmoved and the issue email arrives; the scheduled path runs once by manual dispatch; the package is made public.
+4. On the laptop, `bootstrap.sh`: removes the trial's throwaway apps and the installer's system Flatpaks on your yes, writes temporary trust files to `/etc`, runs `bootc switch --enforce-container-sigpolicy ghcr.io/amamparo/os:stable`.
+5. Before rebooting, confirm the staged deployment kept the installer's `rd.luks.*` kernel arguments. The stock deployment stays in GRUB as the way back.
+6. Reboot. Delete the temporary `/etc` trust files, then confirm `bootc upgrade --check` still verifies, which proves the `/usr/share` policy.
+
+**Go or no-go:** the Nix daemon and a small build work under enforcing SELinux, in the VM and on the device, with a clean `ausearch`. If it cannot be made to work within about one extra day, stop: TODO.md forbids weakening SELinux.
+
+From here the laptop follows `stable`, so every later phase lands on the real hardware after a reboot. Writes the rotation part of `keys.md`, `release-upgrade.md`, and the first draft of `rebuild.md` from what was actually typed.
+
+### Then: finish and prove (about 5 to 8 days)
+
+**Phase 4. Health, drift, snapshots, holds (1 to 2 days).** `os-health`, the drift script, snapper config, hold handling, the `just` recipes, each with fixture tests, then checked on the device.
+
+**Phase 5. User layer and workload (3 to 5 days).**
+1. Home Manager modules, the manifest, sops wiring, the restic job (repository not yet created), `os-home`, `os-report`.
+2. Port the workload: REAPER settings (seeded, not symlinked), Neovim with its language servers and plugin lock, GNOME extensions and keybindings, audio settings, the monitor configuration, and a fix for each hardware symptom that reproduced in Phase 1.
+3. Place the age key on the laptop; log in and let `os-home` apply.
+
+Verify: `nix flake check` green in CI; the VM test activates the real config as specified in CI step 4; on the device a clean `ausearch`; the whole Phase 1 checklist passes again on the finished image.
+
+**Phase 6. Proofs (laptop, about 1 day).**
+- OS: `bootc rollback`; booting the previous deployment from the GRUB menu; a switch to an older tag and back to `stable`; Nix still works after each.
+- One upstream-style rollback end to end: revert a bump commit, commit `HOLD`, see the fixed image arrive, release.
+- User layer rollback with the hold; app version rollback; `restore-app` leaving the moved-aside copy in place.
+- Signature: a switch to `test-unsigned` and to `test-foreign-key` both fail and leave the deployment unchanged.
+- A staged update does not reboot the machine and applies on your reboot.
+- Planted drift of each class appears in the report; a deliberately failed unit produces the desktop notification and the Healthchecks alert; an old image trips the age alarm.
+
+Each proof goes into `docs/proofs.md` as a short redacted excerpt with its date (the repo is public: no ping URLs, account names or serials), with the count of red pipeline days since Phase 3. Writes `rollback.md`.
+
+**Phase 7. Backup and restore drill (laptop, about 3 h).** Create the repository, first backup, then the drill: snapshots, restore into a side directory with `--verify`, `check`, dedupe list. Writes `restore.md` from what worked.
+
+**Phase 8. Rebuild drill (you, about 4 h).** Wipe the laptop and follow `rebuild.md` literally, using only the repo, the backup and the key. Fix every gap the drill exposes. Then pin the known-good deployment; the machine is in service.
+
+**Later.** A second backup copy (`restic copy` to USB); TPM unlock through systemd-pcrlock; the Home Manager closure inside the image; automated bumps of action pins.
+
+## Unverified until built (each has a fallback)
+
+| Assumption | Proven in | Fallback |
+|---|---|---|
+| The workload is acceptable as Flatpaks on this hardware (DAW latency and plugins, Steam, IDEs reaching the host) | 1 | Per app: an image package, a vendor build in your home, or dropped |
+| The hardware works on stock Silverblue without RPM Fusion or TLP | 1 | Add the one package the failing test needs |
+| Anaconda puts home on its own subvolume | 1 | Record the real layout and adapt the snapshot unit |
+| Google Personal-mode OAuth works with rclone | 2 | External app published "In production" |
+| `just check` evaluates the x86_64 config on the Mac in about two minutes | 2 | CI's flake check is the gate; the local check stays static |
+| Fedora's Nix RPM works on a `/var/nix` bind mount under enforcing SELinux | 3, in a deployed VM and on the device | A policy module only for the denials seen; else no-go |
+| `bcvk ephemeral` gives an enforcing, labelled, deployed root | 3 | Disk-installed VM in CI (expected) |
+| Mirroring the base into GHCR and building from `base.lock` | 3 | Resolve the digest inside each run; base regressions are then waited out on a hold |
+| `bootc switch` works from an ISO-installed Silverblue and keeps the LUKS kernel arguments | 3 | `rpm-ostree rebase ostree-image-signed:docker://…` |
+| bootc honours `policy.json` and `registries.d` under `/usr/share` | 3, after the `/etc` copies are deleted | Keep `/etc` copies and add them to the drift check |
+| Removing `gnome-software-rpm-ostree` has no side effect | 3 | Keep it and rely on `download-updates=false` |
+| A staged update applies on an ordinary reboot (upstream says this may change) | 3 onward, formally in 6 | Report "staged but not booted"; add a shutdown-time apply |
+| snapper works on the home subvolume under SELinux | 4 | A root timer with plain `btrfs subvolume snapshot -r` |
+| Home Manager activation fits in the CI VM | 5 | The runner-built activation package is the gate; the VM proves the daemon and a small build |
+| Host fonts and declared config are visible inside Flatpak sandboxes | 5 | Per-app override |
+| cache.nixos.org covers the declared tools | 5, by CI timing | Replace the package that builds locally |
+| `rpm-ostree db diff` works between container deployments | 6 | Ship an RPM list file in the image |
+| Healthchecks' free plan sends email alerts | 0 | Another channel or the paid plan |
+| The scheduled workflow stays enabled through bot commits | Over time | The laptop's image-age alarm; re-enable by hand |
+
+## Critical files
+
+- `Containerfile`, `base.lock`, `rootfs/usr/share/containers/{policy.json,registries.d/os.yaml}`, `rootfs/usr/lib/systemd/{system,user}/os-*`, `rootfs/usr/libexec/os/*` (health, drift, report, restore)
+- `flake.nix`, `flake.lock`, `home/*.nix`, `.sops.yaml`, `secrets/`
+- `.github/workflows/publish.yml`, `justfile`, `tests/`, `bootstrap.sh`
+- `AGENTS.md`, `docs/plan.md`, `docs/decisions.md`, `docs/hardware.md`, `docs/research-2026-12.md`, `docs/proofs.md`, `docs/runbooks/*`
+
+`AGENTS.md` says how docs here are written.
+
+## Verification
+
+- **Before anything is built (Phase 1):** the workload and hardware checklist on stock Silverblue.
+- **Every change:** `just check` locally, then the CI gate: flake check, image build with lint and assertions, VM boot on a deployed root with Home Manager activation and a clean SELinux audit log, signed push, verified pull of `stable`, both fixtures refused.
+- **Once, on the device (Phases 3 to 6):** the `/usr/share` trust policy, Nix under enforcing SELinux, the Phase 1 checklist repeated on the finished image, every rollback path, signature enforcement, no self-reboot, drift reporting, the notification channels, the image-age alarm.
+- **Once, end to end (Phases 7 and 8):** restore drill, then a full rebuild from a blank disk with only the repo, the backup and the key.
+- **Ongoing:** the daily report and the Healthchecks timeout say whether hands-off is still working.
+- Tests ship with the behaviour they cover: each script under `rootfs/usr/libexec/os/` has fixture-driven tests under `tests/`, run by `just check`, and CI shows the count.
