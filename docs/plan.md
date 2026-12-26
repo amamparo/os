@@ -10,7 +10,7 @@ Updated when a session ends. One phase per session.
 |---|---|
 | 0. Accounts | Not started (owner) |
 | 1. Device trial on stock Silverblue | Not started (owner) |
-| 2. Repo, local check, keys | In progress. Done 2026-12-26: docs, public GitHub repo. To do: repo settings, `justfile`, tests, hooks, minimal flake, keys |
+| 2. Repo, local check, keys | In progress. Done 2026-12-26: docs, public GitHub repo, `just check` with its fixtures, hooks, minimal locked flake, keys runbook, the `main` ruleset, the `signing` environment. To do: the owner runs `docs/runbooks/keys.md` |
 | 3. Minimal image, pipeline, laptop switched | Not started |
 | 4. Health, drift, snapshots, holds | Not started |
 | 5. User layer and workload | Not started |
@@ -79,6 +79,7 @@ flake.nix flake.lock  Home Manager entry; copied into the image at /usr/share/os
 home/*.nix            packages, shell, dconf, flatpaks, secrets, backup, drift allowlist
 secrets/  .sops.yaml  sops-encrypted mechanism secrets
 tests/                repo rules, script unit tests with fixtures, VM assertions
+hooks/                pre-commit and pre-push, enabled by `just hooks`
 docs/                 plan.md, decisions.md, hardware.md, research-2026-12.md, proofs.md,
                       runbooks/{keys,rebuild,rollback,restore,release-upgrade}.md
 .github/workflows/publish.yml
@@ -199,7 +200,7 @@ After an OS rollback `/etc` reverts to that deployment's copy and `/var` (home, 
 
 ### Fast local check
 
-`just check`: one command on the Mac, the laptop and CI, tools run from pinned containers (docker or podman). hadolint, shellcheck, actionlint, JSON/TOML/YAML validity, `nix flake check --no-build --all-systems`, script unit tests against fixtures, gitleaks, and the repo rules: no `--apply` in any unit; every repo-owned unit triggers the report on failure; no `pull_request` trigger; `matchRepository` present in the policy; every file under `secrets/` is sops-encrypted; lock files in step with their sources. A pre-push hook runs it. Green means safe to push; only CI's gate decides what reaches the laptop. `just build` on the laptop (podman build with `bootc container lint`) is the deeper local check.
+`just check`: one command on the Mac, the laptop and CI, tools run from pinned containers (docker or podman). hadolint, shellcheck, actionlint, JSON/TOML/YAML validity, `nix flake check --no-build --all-systems`, script unit tests against fixtures, gitleaks, and the repo rules: no `--apply` in any unit; every repo-owned unit triggers the report on failure; no `pull_request` trigger; `matchRepository` present in the policy; every file under `secrets/` is sops-encrypted; lock files in step with their sources. A pre-push hook runs it. Green means safe to push; only CI's gate decides what reaches the laptop. On the Mac the whole check takes under a minute, most of it Nix fetching its inputs. `AGENTS.md` says how checks and their fixtures are laid out. `just build` on the laptop (podman build with `bootc container lint`) is the deeper local check.
 
 ## Software manifest (names only, from `fedora-init` on GitHub at 2026-11-08; prune on review)
 
@@ -303,7 +304,6 @@ Each proof goes into `docs/proofs.md` as a short redacted excerpt with its date 
 | The hardware works on stock Silverblue without RPM Fusion or TLP | 1 | Add the one package the failing test needs |
 | Anaconda puts home on its own subvolume | 1 | Record the real layout and adapt the snapshot unit |
 | Google Personal-mode OAuth works with rclone | 2 | External app published "In production" |
-| `just check` evaluates the x86_64 config on the Mac in about two minutes | 2 | CI's flake check is the gate; the local check stays static |
 | Fedora's Nix RPM works on a `/var/nix` bind mount under enforcing SELinux | 3, in a deployed VM and on the device | A policy module only for the denials seen; else no-go |
 | `bcvk ephemeral` gives an enforcing, labelled, deployed root | 3 | Disk-installed VM in CI (expected) |
 | Mirroring the base into GHCR and building from `base.lock` | 3 | Resolve the digest inside each run; base regressions are then waited out on a hold |

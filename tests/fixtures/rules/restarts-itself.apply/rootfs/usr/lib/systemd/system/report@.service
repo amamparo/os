@@ -1,0 +1,6 @@
+[Unit]
+Description=Report that %i failed
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/os/example failed %i

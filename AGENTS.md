@@ -25,6 +25,17 @@ These add to `TODO.md`; they repeat none of it.
 - **Anything that can fail on the laptop reports its failure,** and new behaviour ships with its tests in the same commit.
 - **`fedora-init` stays unread.** The two exceptions the owner granted are both used; `docs/decisions.md` records them.
 
+## The local check
+
+`just check` is the fast check: green means safe to push. Only CI decides what reaches the laptop. Run `just hooks` once in a new clone, so that commits and pushes run it.
+
+- Each line of `tests/images` is one check. Its script is `tests/checks/<check>.sh`, run inside that pinned image with the tree under test as the working directory.
+- A check must pass on the repo and reject every tree under `tests/fixtures/<check>/`. A fixture directory is named after the text its failure must print, up to the first dot. A tree named `pass` must pass.
+- A new rule or check ships with a fixture that fails it. Its script skips `tests/fixtures`, or the repo's own run would trip over the broken trees.
+- Secrets are sops files in JSON under `secrets/`: the `plaintext-secret` rule reads no other format.
+- The `flake` image stays on the Nix version Fedora ships, so the lock file is checked by the Nix that reads it on the laptop.
+- Keys and secret values are the owner's alone, handled from `docs/runbooks/keys.md`. Never ask for one, and never run that runbook's commands.
+
 ## Traps
 
 - In the image, nothing goes in `/opt` or `/usr/local`. Both are links into `/var`, so their contents would never update with the image.

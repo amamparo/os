@@ -1,0 +1,12 @@
+[extend]
+useDefault = true
+
+[[rules]]
+id = "age-pq-secret-key"
+description = "A post-quantum age identity, which the default age rule does not match"
+regex = '''AGE-SECRET-KEY-PQ-1[0-9A-Z]{50,}'''
+keywords = ["age-secret-key-pq-1"]
+
+[[allowlists]]
+description = "The planted keys that prove the gitleaks check rejects them"
+paths = ['''^tests/fixtures/gitleaks/''']

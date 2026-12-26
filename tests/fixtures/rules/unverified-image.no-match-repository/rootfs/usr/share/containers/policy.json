@@ -1,0 +1,11 @@
+{
+  "default": [{"type": "reject"}],
+  "transports": {
+    "docker": {
+      "ghcr.io/amamparo": [
+        {"type": "sigstoreSigned", "keyPath": "/usr/share/os/signing.pub"}
+      ],
+      "": [{"type": "insecureAcceptAnything"}]
+    }
+  }
+}

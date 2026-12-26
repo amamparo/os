@@ -1,0 +1,7 @@
+[Unit]
+Description=Example job
+OnFailure=report.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/os/example
