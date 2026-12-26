@@ -8,9 +8,9 @@ Updated when a session ends. One phase per session.
 
 | Phase | State |
 |---|---|
-| 0. Accounts | Not started (owner) |
+| 0. Accounts | In progress (owner). Done 2026-12-26: the Healthchecks check and the Google Personal-mode client, both used by `just keys`. Not confirmed: two-factor sign-in on GitHub, the Healthchecks test email, the pruned manifest |
 | 1. Device trial on stock Silverblue | Not started (owner) |
-| 2. Repo, local check, keys | In progress. Done 2026-12-26: docs, public GitHub repo, `just check` with its fixtures, hooks, minimal locked flake, `just keys` with its rehearsal and runbook, the `main` ruleset, the `signing` environment. To do: the owner runs `just keys` |
+| 2. Repo, local check, keys | Done 2026-12-26: docs, public GitHub repo, `just check` with its fixtures, hooks, minimal locked flake, `just keys` with its rehearsal and runbook, the `main` ruleset, the `signing` environment, and the keys and secrets the owner made with `just keys` |
 | 3. Minimal image, pipeline, laptop switched | Not started |
 | 4. Health, drift, snapshots, holds | Not started |
 | 5. User layer and workload | Not started |
@@ -303,7 +303,7 @@ Each proof goes into `docs/proofs.md` as a short redacted excerpt with its date 
 | The workload is acceptable as Flatpaks on this hardware (DAW latency and plugins, Steam, IDEs reaching the host) | 1 | Per app: an image package, a vendor build in your home, or dropped |
 | The hardware works on stock Silverblue without RPM Fusion or TLP | 1 | Add the one package the failing test needs |
 | Anaconda puts home on its own subvolume | 1 | Record the real layout and adapt the snapshot unit |
-| Google Personal-mode OAuth works with rclone | 2 | External app published "In production" |
+| The Google Personal-mode token still works after its first 7 days (the sign-in and a first Drive call worked on 2026-12-26) | 7 | External app published "In production" |
 | Fedora's Nix RPM works on a `/var/nix` bind mount under enforcing SELinux | 3, in a deployed VM and on the device | A policy module only for the denials seen; else no-go |
 | `bcvk ephemeral` gives an enforcing, labelled, deployed root | 3 | Disk-installed VM in CI (expected) |
 | Mirroring the base into GHCR and building from `base.lock` | 3 | Resolve the digest inside each run; base regressions are then waited out on a hold |

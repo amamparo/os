@@ -34,7 +34,7 @@ Your backups go to your Google Drive. Google lets a program into a Drive only wh
 1. In your browser, sign in to the Google account whose Drive should hold the backups, then open <https://console.cloud.google.com/auth/overview/personal>. Only the account that creates the app can ever use it, so check the account picture in the top right corner first.
 2. Choose the application type "Desktop app", leave "Use this client for an AI-powered agent" unticked, tick the Terms of Service box and click "Continue". Google creates a project called `personal-mode-app`.
 3. A box titled "OAuth client created" shows the Client ID and the Client secret. Save both at once, as a login item called `os google drive client`: the Client ID as the username, the Client secret as the password. Google shows the secret only this once.
-4. Open <https://console.cloud.google.com/apis/library/drive.googleapis.com>, check that the project named at the top is `personal-mode-app`, and click "Enable". Without this the app cannot talk to Drive at all.
+4. Open <https://console.cloud.google.com/apis/library/drive.googleapis.com>, check that the project named at the top is `personal-mode-app`, and click "Enable". Without this the app cannot talk to Drive at all. If the step is missed, `just keys` stops with a long error that contains a link starting `https://console.developers.google.com/apis/api/drive.googleapis.com`: open that link, click "Enable", wait two minutes and run `just keys` again.
 
 Keep the item after `just keys` has run: it is your only readable copy of the secret.
 
@@ -47,7 +47,7 @@ Healthchecks.io is a website that expects a regular call from your laptop. It em
 3. Under "How To Ping", copy the address that starts with `https://hc-ping.com/`. Save it as a secure note called `os healthchecks ping url`. Do not open the address in a browser: that counts as a call, and two days later Healthchecks would email you that the laptop went silent.
 4. Click "Integrations" in the top menu, then "Test!" on the email row. A test email should arrive shortly. If none comes, alerts need another route: say so before going on.
 
-These steps were read from Google's help pages, rclone's instructions and Healthchecks' source on 2026-12-26, and had not been clicked through when written. Correct this page where the sites differ.
+These steps were read from Google's help pages, rclone's instructions and Healthchecks' source on 2026-12-26, and the owner used them that day before `just keys` completed. Correct this page where a site's wording differs.
 
 ## Run it
 
@@ -99,7 +99,7 @@ After the first command, paste the line from the `os secrets key` note that star
 
 ## For whoever changes `keys.sh`
 
-`just keys-rehearsal` runs `keys.sh` on a scratch copy of the repo with throwaway keys and stand-ins for GitHub, the clipboard, the browser and Google. It takes a few minutes and an agent may run it. It cannot try the real Google approval: the first real run of part 2 is the proof of that step, so correct this page if it turns out different.
+`just keys-rehearsal` runs `keys.sh` on a scratch copy of the repo with throwaway keys and stand-ins for GitHub, the clipboard, the browser and Google. It takes a few minutes and an agent may run it. It cannot try the real Google approval: the owner's run on 2026-12-26 is the proof of that step.
 
 ## GitHub settings
 
