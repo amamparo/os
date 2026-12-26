@@ -11,7 +11,7 @@ Updated when a session ends. One phase per session.
 | 0. Accounts | In progress (owner). Done 2026-12-26: the Healthchecks check and the Google Personal-mode client, both used by `just keys`. Not confirmed: two-factor sign-in on GitHub, the Healthchecks test email, the pruned manifest |
 | 1. Device trial on stock Silverblue | Not started (owner) |
 | 2. Repo, local check, keys | Done 2026-12-26: docs, public GitHub repo, `just check` with its fixtures, hooks, minimal locked flake, `just keys` with its rehearsal and runbook, the `main` ruleset, the `signing` environment, and the keys and secrets the owner made with `just keys` |
-| 3. Minimal image, pipeline, laptop switched | In progress. Steps 1 and 2 written 2026-12-26 and passing every local check: the Containerfile with its build assertions, the trust files, `os-update`, `publish.yml`, `tests/vm.sh`. Not yet done: the pipeline has never run (step 3 needs a push), and steps 4 to 6 need the laptop, so Phase 1 first |
+| 3. Minimal image, pipeline, laptop switched | In progress. Steps 1 and 2 done 2026-12-26. Step 3: the third run was green ([run](https://github.com/amamparo/os/actions/runs/52023784116)): the VM half of the go/no-go passed (Nix under enforcing SELinux, no denial beyond Fedora's own), both fixtures were refused, the image was signed and read back under its own policy, `stable` moved, and the package is public. Two earlier runs failed, opened the issue and left nothing published. Still open in step 3: the owner's word that the issue's email arrived, the first daily run (04:00 UTC), and a deliberately failing commit now that `stable` exists. Steps 4 to 6 need the laptop, so Phase 1 first |
 | 4. Health, drift, snapshots, holds | Not started |
 | 5. User layer and workload | Not started |
 | 6. Proofs | Not started |
@@ -154,7 +154,7 @@ Worst case from a Fedora update to "staged on the laptop" is about two days. The
 | You want | You do | Reboot |
 |---|---|---|
 | A CLI tool, dotfile, desktop setting or GUI app | Edit `home/`, run `just home-try` (applies the local checkout now), push | no |
-| Something on the host (driver, daemon, system package) | Edit `Containerfile` or `rootfs/`, push; CI takes about 20 minutes, `os-update` stages it | yes |
+| Something on the host (driver, daemon, system package) | Edit `Containerfile` or `rootfs/`, push; CI takes 20 to 35 minutes, `os-update` stages it | yes |
 | To try something once | `nix shell nixpkgs#thing` or a toolbox; nothing to clean up | no |
 
 After `just home-try` the report shows the user layer as "ahead of the image" until you boot an image built from the same commit. It becomes drift only if the checkout stays dirty or unpushed for more than a day.
@@ -306,9 +306,9 @@ Each proof goes into `docs/proofs.md` as a short redacted excerpt with its date 
 | The hardware works on stock Silverblue without RPM Fusion or TLP | 1 | Add the one package the failing test needs |
 | Anaconda puts home on its own subvolume | 1 | Record the real layout and adapt the snapshot unit |
 | The Google Personal-mode token still works after its first 7 days (the sign-in and a first Drive call worked on 2026-12-26) | 7 | External app published "In production" |
-| Fedora's Nix RPM works on a `/var/nix` bind mount under enforcing SELinux | 3, in a deployed VM and on the device | A policy module only for the denials seen; else no-go |
+| Fedora's Nix RPM works on a `/var/nix` bind mount under enforcing SELinux | Settled in the deployed VM in 3: it works, with no policy module. The device is still open | A policy module only for the denials seen; else no-go |
 | `bcvk ephemeral` gives an enforcing, labelled, deployed root | Settled in 3: it does not (SELinux off, no deployment) | Disk-installed VM in CI, which is what the pipeline uses |
-| Mirroring the base into GHCR and building from `base.lock` | 3 | Resolve the digest inside each run; base regressions are then waited out on a hold |
+| Mirroring the base into GHCR and building from `base.lock` | Settled in 3: it works | Resolve the digest inside each run; base regressions are then waited out on a hold |
 | `bootc switch` works from an ISO-installed Silverblue and keeps the LUKS kernel arguments | 3 | `rpm-ostree rebase ostree-image-signed:docker://…` |
 | bootc honours `policy.json` and `registries.d` under `/usr/share` | 3, after the `/etc` copies are deleted | Keep `/etc` copies and add them to the drift check |
 | Removing `gnome-software-rpm-ostree` has no side effect | 3 | Keep it and rely on `download-updates=false` |

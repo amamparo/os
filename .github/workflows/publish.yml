@@ -36,7 +36,7 @@ jobs:
   publish:
     runs-on: ubuntu-26.04
     environment: signing
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -144,7 +144,8 @@ jobs:
           echo "TAG=$tag" >> "$GITHUB_ENV"
 
       - name: Boot the image in a VM and test it
-        timeout-minutes: 30
+        # Installing the image to the VM's disk has taken from 7 to 22 minutes, depending on the runner.
+        timeout-minutes: 60
         run: |
           # bcvk installs from the runner's local image store, a source the image's own policy refuses.
           # The copy that boots here differs by this one file, and is never published.

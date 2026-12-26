@@ -45,7 +45,7 @@ Made during planning, where the owner asked for a recommendation or `TODO.md` le
 
 ## Accepted limits
 
-- **Cost.** About 9 to 13 working days to build, roughly 3 of them the owner's own hands on the laptop. Upkeep is an estimate, not a measurement: 1 to 3 hours a month for red CI runs, plus two release bumps a year. A host change takes a CI run (about 20 minutes) and a reboot.
+- **Cost.** About 9 to 13 working days to build, roughly 3 of them the owner's own hands on the laptop. Upkeep is an estimate, not a measurement: 1 to 3 hours a month for red CI runs, plus two release bumps a year. A host change takes a CI run (20 to 35 minutes) and a reboot.
 - **The gate is not the hardware.** CI catches build, boot, SELinux and activation failures. It does not catch desktop-session bugs. For those the gain is a five-minute rollback, not prevention.
 - **The GitHub account and the signing key become as powerful as root on the laptop.**
 - The Fedora base is trusted over TLS only; upstream does not sign it.
