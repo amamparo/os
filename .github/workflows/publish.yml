@@ -1,0 +1,277 @@
+name: publish
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Take today's Fedora base and nixpkgs first, as the daily run does
+        type: boolean
+      promote:
+        description: Move stable to this build, so the laptop installs it
+        type: boolean
+
+permissions:
+  contents: write
+  issues: write
+  packages: write
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  IMAGE: ghcr.io/amamparo/os
+  BCVK_VERSION: 0.22.0
+  BCVK_SHA256: eb72198c0d36fab75bfcadbb6794a87afa6f496a4da6b1b34d27728243fa6474
+
+jobs:
+  publish:
+    runs-on: ubuntu-26.04
+    environment: signing
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A re-run would otherwise check out the commit it first saw, without the bump it has already pushed.
+          ref: ${{ github.ref }}
+          persist-credentials: false
+
+      - name: Prepare the runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+          docker image prune --all --force > /dev/null
+
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+          sudo apt-get update
+          sudo apt-get install --yes genisoimage libvirt-clients libvirt-daemon-system ovmf-generic ovmf-amdsev- \
+            python3-virt-firmware qemu-system-x86 qemu-utils virtiofsd
+
+          curl --fail --silent --show-error --location --retry 5 --output "$RUNNER_TEMP/bcvk.tar.gz" \
+            "https://github.com/bootc-dev/bcvk/releases/download/v$BCVK_VERSION/bcvk-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$BCVK_SHA256  $RUNNER_TEMP/bcvk.tar.gz" | sha256sum --check
+          tar --extract --gzip --file "$RUNNER_TEMP/bcvk.tar.gz" --directory "$RUNNER_TEMP"
+          sudo install --mode 0755 "$RUNNER_TEMP/bcvk-x86_64-unknown-linux-gnu" /usr/local/bin/bcvk
+          echo LIBVIRT_DEFAULT_URI=qemu:///session >> "$GITHUB_ENV"
+
+          # This podman reads registries.d from the home directory or /etc, not from /usr/share as Fedora's does.
+          mkdir --parents ~/.config/containers/registries.d
+          cp rootfs/usr/share/containers/registries.d/os.yaml ~/.config/containers/registries.d/
+          echo "REGISTRY_AUTH_FILE=$RUNNER_TEMP/auth.json" >> "$GITHUB_ENV"
+          echo "$GH_TOKEN" |
+            podman login --authfile "$RUNNER_TEMP/auth.json" --username "$GITHUB_ACTOR" --password-stdin ghcr.io
+          df --human-readable /
+
+      - name: Take today's Fedora base and nixpkgs
+        id: bump
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          upstream=$(sed --quiet 's/^ARG BASE=//p' Containerfile)
+          mirror=$IMAGE:base-${upstream##*:}
+          if [[ $(cat base.lock 2> /dev/null) == "$mirror"@* ]]; then
+            [[ $GITHUB_EVENT_NAME == schedule || $BUMP == true ]] || exit 0
+            [[ ! -e HOLD ]] || exit 0
+          fi
+
+          days_since() { echo $((($(date +%s) - $1) / 86400)); }
+
+          # The digest comes from the copy itself: whoever can write to the registry can move the tag.
+          skopeo copy --preserve-digests --digestfile "$RUNNER_TEMP/base-digest" "docker://$upstream" "docker://$mirror"
+          digest=$(< "$RUNNER_TEMP/base-digest")
+          echo "$mirror@$digest" > base.lock
+          created=$(skopeo inspect "docker://$IMAGE@$digest" | jq --raw-output .Created)
+          base_age=$(days_since "$(date --date "$created" +%s)")
+
+          # A new Fedora release needs a new base even under HOLD. nixpkgs stays held.
+          nixpkgs_age=0
+          if [[ ! -e HOLD ]]; then
+            podman run --rm --volume "$PWD:/src" "$(awk '$1 == "flake" { print $2 }' tests/images)" \
+              nix --extra-experimental-features 'nix-command flakes' flake update --flake path:/src
+            nixpkgs_age=$(days_since "$(jq .nodes.nixpkgs.locked.lastModified flake.lock)")
+          fi
+          if ((base_age > 10 || nixpkgs_age > 10)); then
+            echo "::error::Fedora's base is $base_age days old and nixpkgs is $nixpkgs_age days old. More than 10 means updates have stopped arriving."
+            exit 1
+          fi
+
+          git add base.lock flake.lock
+          if ! git diff --cached --quiet; then
+            git -c user.name='github-actions[bot]' \
+              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit --message 'Bump the Fedora base and nixpkgs'
+            echo committed=true >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run the repo's checks
+        run: tests/check.sh
+
+      - name: Build the user environment
+        run: |
+          podman run --rm --volume "$PWD:/src:ro" --workdir /src --entrypoint sh \
+            "$(awk '$1 == "flake" { print $2 }' tests/images)" tests/checks/flake.sh --print-build-logs
+
+      - name: Build the image
+        run: |
+          revision=$(git rev-parse HEAD)
+          tag=$(date --utc +%Y%m%d).$GITHUB_RUN_NUMBER
+          ((GITHUB_RUN_ATTEMPT == 1)) || tag+=.$GITHUB_RUN_ATTEMPT
+          tag+=-${revision::7}
+          base=$(< base.lock)
+          podman build --build-arg "BASE=$base" --tag "$IMAGE:$tag" \
+            --label "org.opencontainers.image.version=$tag" \
+            --label "org.opencontainers.image.revision=$revision" \
+            --label "org.opencontainers.image.base.name=${base%@*}" \
+            --label "org.opencontainers.image.base.digest=${base#*@}" .
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+
+      - name: Boot the image in a VM and test it
+        timeout-minutes: 30
+        run: |
+          # bcvk installs from the runner's local image store, a source the image's own policy refuses.
+          # The copy that boots here differs by this one file, and is never published.
+          podman build --tag localhost/os-vm --file - . << EOF
+          FROM $IMAGE:$TAG
+          RUN echo '{"default": [{"type": "insecureAcceptAnything"}]}' > /etc/containers/policy.json
+          EOF
+
+          mkdir "$RUNNER_TEMP/vm-logs"
+          bcvk libvirt run --name os --detach --firmware=uefi-insecure --filesystem=btrfs \
+            --karg=systemd.wants=sshd.service --log-dir "journal,console=$RUNNER_TEMP/vm-logs" localhost/os-vm
+
+          vm=$(bcvk libvirt inspect os --format=json)
+          install --mode 0600 /dev/null "$RUNNER_TEMP/vm-key"
+          jq --raw-output .ssh_private_key <<< "$vm" > "$RUNNER_TEMP/vm-key"
+          in_vm=(ssh -i "$RUNNER_TEMP/vm-key" -p "$(jq .ssh_port <<< "$vm")" -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 -o LogLevel=ERROR
+            root@localhost)
+          for _ in {1..60}; do
+            "${in_vm[@]}" true && break
+            sleep 5
+          done
+          "${in_vm[@]}" sh -s -- "$(jq --raw-output .nodes.nixpkgs.locked.rev flake.lock)" < tests/vm.sh
+
+      - name: Show the VM's console and journal
+        if: failure()
+        run: |
+          df --human-readable /
+          tail --lines 300 "$RUNNER_TEMP"/vm-logs/* || true
+
+      - name: Push the bump
+        if: steps.bump.outputs.committed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: git push "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" HEAD:main
+
+      - name: Make the two images the laptop must refuse, unless they exist
+        run: |
+          work=$(mktemp --directory)
+          echo 'An image the laptop must refuse.' > "$work/fixture"
+          missing() { ! skopeo inspect "docker://$IMAGE:$1" > /dev/null 2>&1; }
+          # A signature belongs to a digest, not a tag. The label keeps the two digests apart.
+          build() {
+            podman build --tag "$IMAGE:$1" --label "os.fixture=$1" --file - "$work" <<< $'FROM scratch\nCOPY fixture /'
+          }
+
+          if missing test-unsigned; then
+            build test-unsigned
+            podman push "$IMAGE:test-unsigned"
+          fi
+          if missing test-foreign-key; then
+            build test-foreign-key
+            echo throwaway > "$work/passphrase"
+            skopeo generate-sigstore-key --output-prefix "$work/foreign" --passphrase-file "$work/passphrase"
+            # A push stores the image first and its signature second, so the tag is given only once both are there.
+            podman push --sign-by-sigstore-private-key "$work/foreign.private" \
+              --sign-passphrase-file "$work/passphrase" "$IMAGE:test-foreign-key" "docker://$IMAGE:test-unfinished"
+            skopeo copy --preserve-digests "docker://$IMAGE:test-unfinished" "docker://$IMAGE:test-foreign-key"
+          fi
+
+      - name: Check that the image refuses both
+        run: |
+          if ! skopeo inspect --no-creds "docker://$IMAGE:test-unsigned" > /dev/null; then
+            echo "::error::$IMAGE could not be read without signing in, and the laptop signs in to nothing. The error above says why. If the package is still private, docs/runbooks/pipeline.md has the steps to make it public."
+            exit 1
+          fi
+
+          # Run from the image itself, so its own policy, registries.d, key and skopeo decide.
+          refused() {
+            if output=$(podman run --rm "$IMAGE:$TAG" \
+              skopeo copy --src-no-creds "docker://$IMAGE:$1" dir:/var/tmp/pulled 2>&1); then
+              echo "::error::The image's own policy accepted $1."
+              exit 1
+            fi
+            grep --fixed-strings "$2" <<< "$output" && return
+            echo "$output"
+            echo "::error::$1 was refused, but not for the expected reason."
+            exit 1
+          }
+          refused test-unsigned 'A signature was required, but no signature exists'
+          refused test-foreign-key 'cryptographic signature verification failed'
+
+      - name: Sign and publish the image
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          SIGNING_PASSPHRASE: ${{ secrets.SIGNING_PASSPHRASE }}
+        run: |
+          keys=$(mktemp --directory)
+          trap 'rm -rf "$keys"' EXIT
+          printf '%s' "$SIGNING_KEY" > "$keys/os.private"
+          printf '%s' "$SIGNING_PASSPHRASE" > "$keys/passphrase"
+          podman push --sign-by-sigstore-private-key "$keys/os.private" --sign-passphrase-file "$keys/passphrase" \
+            --digestfile "$keys/digest" "$IMAGE:$TAG"
+          echo "DIGEST=$(< "$keys/digest")" >> "$GITHUB_ENV"
+
+      - name: Read it back as the laptop will, then move stable
+        env:
+          PROMOTE: ${{ inputs.promote }}
+        run: |
+          podman run --rm "$IMAGE:$TAG" skopeo copy --src-no-creds "docker://$IMAGE@$DIGEST" dir:/var/tmp/pulled
+
+          [[ $GITHUB_EVENT_NAME != workflow_dispatch || $PROMOTE == true ]] || exit 0
+          podman run --rm --volume "$REGISTRY_AUTH_FILE:/auth.json:ro" "$IMAGE:$TAG" \
+            skopeo copy --preserve-digests --src-no-creds --dest-authfile /auth.json \
+            "docker://$IMAGE@$DIGEST" "docker://$IMAGE:stable"
+          [[ $(skopeo inspect --no-creds --format '{{.Digest}}' "docker://$IMAGE:stable") == "$DIGEST" ]]
+          echo STABLE_MOVED=true >> "$GITHUB_ENV"
+
+      - name: Tell the owner, or close what was told
+        # always(), because a job that runs out of time is cancelled, and that must be told too.
+        if: ${{ always() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OUTCOME: ${{ job.status }}
+        run: |
+          title='The image pipeline needs attention'
+          run=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
+          issue=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 100 --json number,title,author \
+            --jq "map(select(.title == \"$title\" and .author.is_bot))[0].number // empty")
+
+          if [[ $OUTCOME != success ]]; then
+            news="@$GITHUB_REPOSITORY_OWNER This run failed or was stopped: $run"
+          elif [[ -e HOLD ]]; then
+            news="@$GITHUB_REPOSITORY_OWNER \`HOLD\` is committed, so the daily run leaves the Fedora base and nixpkgs where they are: $run"
+          else
+            [[ -z $issue || ${STABLE_MOVED:-} != true ]] ||
+              gh issue close "$issue" --repo "$GITHUB_REPOSITORY" --comment "This run passed and moved \`stable\`: $run"
+            exit 0
+          fi
+
+          if [[ -n $issue ]]; then
+            gh issue comment "$issue" --repo "$GITHUB_REPOSITORY" --body "$news"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$news"
+          fi

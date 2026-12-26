@@ -11,7 +11,7 @@ Updated when a session ends. One phase per session.
 | 0. Accounts | In progress (owner). Done 2026-12-26: the Healthchecks check and the Google Personal-mode client, both used by `just keys`. Not confirmed: two-factor sign-in on GitHub, the Healthchecks test email, the pruned manifest |
 | 1. Device trial on stock Silverblue | Not started (owner) |
 | 2. Repo, local check, keys | Done 2026-12-26: docs, public GitHub repo, `just check` with its fixtures, hooks, minimal locked flake, `just keys` with its rehearsal and runbook, the `main` ruleset, the `signing` environment, and the keys and secrets the owner made with `just keys` |
-| 3. Minimal image, pipeline, laptop switched | Not started |
+| 3. Minimal image, pipeline, laptop switched | In progress. Steps 1 and 2 written 2026-12-26 and passing every local check: the Containerfile with its build assertions, the trust files, `os-update`, `publish.yml`, `tests/vm.sh`. Not yet done: the pipeline has never run (step 3 needs a push), and steps 4 to 6 need the laptop, so Phase 1 first |
 | 4. Health, drift, snapshots, holds | Not started |
 | 5. User layer and workload | Not started |
 | 6. Proofs | Not started |
@@ -81,7 +81,7 @@ secrets/  .sops.yaml  sops-encrypted mechanism secrets
 tests/                repo rules, script unit tests with fixtures, VM assertions
 hooks/                pre-commit and pre-push, enabled by `just hooks`
 docs/                 plan.md, decisions.md, hardware.md, research-2026-12.md, proofs.md,
-                      runbooks/{keys,rebuild,rollback,restore,release-upgrade}.md
+                      runbooks/{keys,pipeline,rebuild,rollback,restore,release-upgrade}.md
 .github/workflows/publish.yml
 ```
 
@@ -112,15 +112,17 @@ docs/                 plan.md, decisions.md, hardware.md, research-2026-12.md, p
 
 ### CI: `publish.yml`
 
-Triggers: push to `main`, daily 04:00 UTC, manual dispatch (with a `promote` switch). Never `pull_request` or `pull_request_target`, so a fork cannot reach the signing key. Runner `ubuntu-26.04`, actions pinned by commit SHA, `permissions: contents, packages, issues: write`, one `concurrency` group without cancellation, signing key in a GitHub Environment restricted to `main`. One job:
+Triggers: push to `main`, daily 04:00 UTC, manual dispatch (with a `bump` and a `promote` switch). Never `pull_request` or `pull_request_target`, so a fork cannot reach the signing key. Runner `ubuntu-26.04`, actions pinned by commit SHA, `permissions: contents, packages, issues: write`, one `concurrency` group without cancellation, signing key in a GitHub Environment restricted to `main`. One job:
 
-1. **Bump (schedule only, skipped while `HOLD` is committed):** copy the current Fedora base into `ghcr.io/amamparo/os:base-<version>`, write `base.lock`, run `nix flake update`, commit locally. Fail if the upstream base or the locked nixpkgs is more than 10 days old, so a release that stopped receiving updates cannot hide behind fresh build dates.
+1. **Bump (the daily run, or a manual run with `bump`; skipped while `HOLD` is committed; also whenever `base.lock` is missing or names another Fedora release than the Containerfile):** copy the current Fedora base into `ghcr.io/amamparo/os:base-<version>`, write `base.lock`, run `nix flake update`, commit locally. Fail if the upstream base or the locked nixpkgs is more than 10 days old, so a release that stopped receiving updates cannot hide behind fresh build dates.
 2. `just check`, then `nix flake check` (builds the Home Manager activation package).
 3. `podman build`, including lint and the image assertions.
-4. **VM test** on a deployed, labelled root. Assert in this order: SELinux enforcing; read-only root; no unexpected failed units; `/nix` mounted and the daemon answering; user `aaron` created and exactly the `os-home` command run against the real config (Flatpak install and backup timer masked; the only failed unit allowed is the keyless sops unit); `ausearch -m avc` clean.
+4. **VM test** on a deployed, labelled root: a disk-installed VM from `bcvk libvirt run`, running `tests/vm.sh`. Assert in this order: SELinux enforcing; read-only root; no unexpected failed units; `/nix` mounted and the daemon answering; user `aaron` created and exactly the `os-home` command run against the real config (Flatpak install and backup timer masked; the only failed unit allowed is the keyless sops unit); `ausearch -m avc` clean.
 5. Push the bump commit (fast-forward only; a bot push starts no second run).
-6. Sign and push with `podman push --sign-by-sigstore-private-key` to a unique tag `YYYYMMDD.<run>-<sha7>`, never overwritten, labelled with git revision and base digest. Pull it back under the repo's own `policy.json`. If `promote`, move `stable` with `skopeo copy --preserve-digests`, pull `stable` under the policy, and confirm the two fixture tags (`test-unsigned`, `test-foreign-key`) are refused.
-7. On failure, or while `HOLD` exists: open or update a GitHub issue, which emails you.
+6. Before anything is signed, a container of the image itself must refuse the two fixture tags (`test-unsigned`, `test-foreign-key`), each for its own reason, reading them without signing in as the laptop does: its own `policy.json`, registries.d entry, key and skopeo decide. Then sign and push with `podman push --sign-by-sigstore-private-key` to a unique tag `YYYYMMDD.<run>-<sha7>`, never overwritten, labelled with git revision and base digest, and read that image back the same way. Only then move `stable` with `skopeo copy --preserve-digests`: always on a push or the daily run, on a manual run only with `promote`.
+7. On failure (a run that ran out of time included), or while `HOLD` exists: open or update a GitHub issue, which emails you. A run that moves `stable` closes it.
+
+One run executes and one waits. A push that arrives while the daily run is waiting replaces it, so that day's bump comes with the next daily run.
 
 Tags are never pruned: they are the generation history. Repo settings: secret scanning with push protection, gitleaks in a pre-commit hook and in `just check`, `main` blocks force pushes and deletion, two-factor sign-in on the account.
 
@@ -305,7 +307,7 @@ Each proof goes into `docs/proofs.md` as a short redacted excerpt with its date 
 | Anaconda puts home on its own subvolume | 1 | Record the real layout and adapt the snapshot unit |
 | The Google Personal-mode token still works after its first 7 days (the sign-in and a first Drive call worked on 2026-12-26) | 7 | External app published "In production" |
 | Fedora's Nix RPM works on a `/var/nix` bind mount under enforcing SELinux | 3, in a deployed VM and on the device | A policy module only for the denials seen; else no-go |
-| `bcvk ephemeral` gives an enforcing, labelled, deployed root | 3 | Disk-installed VM in CI (expected) |
+| `bcvk ephemeral` gives an enforcing, labelled, deployed root | Settled in 3: it does not (SELinux off, no deployment) | Disk-installed VM in CI, which is what the pipeline uses |
 | Mirroring the base into GHCR and building from `base.lock` | 3 | Resolve the digest inside each run; base regressions are then waited out on a hold |
 | `bootc switch` works from an ISO-installed Silverblue and keeps the LUKS kernel arguments | 3 | `rpm-ostree rebase ostree-image-signed:docker://…` |
 | bootc honours `policy.json` and `registries.d` under `/usr/share` | 3, after the `/etc` copies are deleted | Keep `/etc` copies and add them to the drift check |

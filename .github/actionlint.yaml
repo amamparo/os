@@ -1,0 +1,4 @@
+# actionlint's list of GitHub's own runners does not have this one yet.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04

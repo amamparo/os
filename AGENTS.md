@@ -36,12 +36,15 @@ These add to `TODO.md`; they repeat none of it.
 - The `flake` image stays on the Nix version Fedora ships, so the lock file is checked by the Nix that reads it on the laptop.
 - Keys and secret values are the owner's alone. The owner makes them with `just keys`, which `docs/runbooks/keys.md` describes. Never ask for one, and never run `just keys`, `keys.sh` or that runbook's commands.
 - `just keys-rehearsal` is the test for `keys.sh`. It runs on a scratch copy with throwaway keys, so you may run it, and it must pass after any change to `keys.sh`. It needs a container runtime on the host, so `just check` does not include it.
+- The image's boot test is `tests/vm.sh`. It runs only in the pipeline's VM, so a change to it, to a unit or to the Containerfile is proven by a pipeline run. `just build` proves only that the image builds and passes its own assertions.
 
 ## Traps
 
 - In the image, nothing goes in `/opt` or `/usr/local`. Both are links into `/var`, so their contents would never update with the image.
 - The stock `bootc-fetch-apply-updates` units reboot the machine. They stay disabled.
 - Nothing from the Nix store is installed as a system unit.
+- The pipeline commits to `main` every day and is the only writer of `base.lock`. Pull before you commit.
+- The image's policy refuses local images too (`containers-storage:` and image tar files), not only unsigned ones from the registry. The pipeline's VM therefore boots a copy of the image with an open policy. A test that needs a wider policy changes that copy, and `rootfs/usr/share/containers/policy.json` stays as it is.
 - A Home Manager file is a symlink into `/nix/store`. A Flatpak sandbox cannot see it, and an app that rewrites its own settings breaks on it. Such files are written as real files at activation.
 
 ## Writing docs here

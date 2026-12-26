@@ -6,5 +6,8 @@ flake=$(mktemp -d)
 cp -R /src/flake.nix /src/flake.lock /src/home "$flake"/
 [ "$PWD" = /src ] || cp -R . "$flake"/
 
+# CI passes its own flags, to build what the local check only evaluates.
+[ $# -gt 0 ] || set -- --no-build --all-systems
+
 nix --extra-experimental-features 'nix-command flakes' flake check \
-  --no-build --all-systems --no-update-lock-file "path:$flake"
+  "$@" --no-update-lock-file "path:$flake"

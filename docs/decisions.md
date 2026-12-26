@@ -52,6 +52,9 @@ Made during planning, where the owner asked for a recommendation or `TODO.md` le
 - A public image that keeps Fedora branding is outside the letter of Fedora's Remix guidance. The README says it is a personal build, not provided by Fedora.
 - "Only installs images it can verify" holds for this repo's registry namespace. The catch-all registry scope stays open because Podman and toolbox need it, so a hand-typed `bootc switch` to another registry would work. It shows up as drift.
 - The policy must match by repository so that `stable` can move, which also lets an older image signed by this repo be replayed.
+- The policy refuses every local image source as well: `podman save`, `podman load` and installing an image straight from local storage fail on the laptop. Pulling, running, building and pushing containers work as usual.
+- The pipeline's VM is not the published image byte for byte, and it boots without Secure Boot. It boots a copy that differs by one file, an open policy, because the VM tool installs from local storage; and the VM tool cannot use Fedora's Secure Boot keys. The image's own policy is tested separately on every run, and Secure Boot is checked on the device.
+- A day's update can arrive a day late. The pipeline runs one build at a time with one waiting, and a push that arrives while the daily run is waiting takes its place, so that day's Fedora base and nixpkgs come with the next daily run. The ten-day age test still catches updates that stop arriving.
 - Anything that updates itself inside the home directory (a vendor installer, DAW extensions) sits outside every generation. It is listed in the drift report and covered by snapshots, not pinned.
 - Google Drive is the only backup destination (risks under Backup in the plan). Firmware and the bootloader have no rollback.
 - **Exit.** If a go/no-go fails: reinstall Workstation and run `fedora-init`, about a day. Its fresh-install path on today's Fedora is itself unproven.
