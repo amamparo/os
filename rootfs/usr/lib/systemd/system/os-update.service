@@ -1,0 +1,12 @@
+[Unit]
+Description=Stage the newest OS image, to apply at the next reboot
+ConditionPathExists=/run/ostree-booted
+OnFailure=os-failed@%n.service
+
+[Service]
+Type=oneshot
+ExecCondition=/usr/bin/nm-online --quiet --timeout=30
+# nm-online also passes behind a captive portal or a dead uplink.
+ExecCondition=/usr/bin/sh -c 'test "$$(nmcli networking connectivity check)" = full'
+ExecStart=/usr/bin/bootc upgrade --quiet
+TimeoutStartSec=3h

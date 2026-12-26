@@ -1,0 +1,6 @@
+[Unit]
+Description=Record that %i failed
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/logger --priority daemon.err --tag os "%i failed. Its log: journalctl --boot --unit %i"

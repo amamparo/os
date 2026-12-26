@@ -6,6 +6,13 @@ default:
 check *checks:
     @tests/check.sh {{ checks }}
 
+# Build the image here on Fedora's newest base. The build runs the image's own assertions and bootc's lint.
+build:
+    #!/bin/sh
+    set -eu
+    runtime=$(command -v podman || command -v docker)
+    exec "$runtime" build --file Containerfile --tag os:local .
+
 # Once per clone: scan for secrets before each commit and run every check before each push.
 hooks:
     git config core.hooksPath hooks

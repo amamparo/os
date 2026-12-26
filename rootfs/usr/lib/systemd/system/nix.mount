@@ -1,0 +1,13 @@
+[Unit]
+Description=Keep the Nix store in /var, where it outlives image updates
+# The first boot creates /var/nix, which needs /var writable.
+After=ostree-remount.service
+
+[Mount]
+What=/var/nix
+Where=/nix
+Type=none
+Options=bind
+
+[Install]
+WantedBy=local-fs.target
