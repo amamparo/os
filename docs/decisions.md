@@ -18,7 +18,7 @@ What has been decided, by whom, and the limits accepted with it. `TODO.md` holds
 | Base image | Fedora's official Silverblue 45. The GHCR package is public, which cannot be undone |
 | User layer delivery | Ships inside the signed image and is applied at login after a reboot |
 | Firmware | Notify only. The owner applies it |
-| Disk unlock | LUKS passphrase at boot, no TPM enrolment |
+| Disk unlock | LUKS passphrase at boot, no TPM enrolment. Kept on 2026-12-27, after the install: the owner weighed unlock by the TPM, which would let anyone holding the laptop reach the sign-in screen, and chose to go on typing the passphrase |
 | herdr, Claude Desktop | Decided at build, after asking the owner |
 
 ### Exceptions to TODO.md's `fedora-init` rule
@@ -65,7 +65,7 @@ Made during planning, where the owner asked for a recommendation or `TODO.md` le
 - A connection that drops while the image is being fetched ends the install with the disk already erased. The install is then started again from the stick.
 - The install writes to every NVMe disk in the machine and to nothing else. A first install has no earlier deployment to go back to.
 - The installer turns the laptop off when the install is done, so that the stick is never pulled out of a running installer. This is the one place where anything from this repo powers the machine down, and it happens only at the end of an install the owner started. The installed system still never restarts itself.
-- `just stick` takes only the installer of the newest rehearsal, and only if it passed within the last week. The image changes daily, so an older installer was never tried with the image it would install; a rebuild therefore starts with a new rehearsal, about 15 minutes.
+- `just stick` takes only the installer of the newest rehearsal, and only if it passed within the last week. The image changes daily, so an older installer was never tried with the image it would install; a rebuild therefore starts with a new rehearsal, about 20 minutes.
 - Anything that updates itself inside the home directory (a vendor installer, DAW extensions) sits outside every generation. It is listed in the drift report and covered by snapshots, not pinned.
 - Google Drive is the only backup destination (risks under Backup in the plan). Firmware and the bootloader have no rollback.
 - **Exit.** If a go/no-go fails: reinstall Workstation and run `fedora-init`, about a day. Its fresh-install path on today's Fedora is itself unproven.

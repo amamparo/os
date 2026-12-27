@@ -6,12 +6,12 @@ The stick holds Fedora's own installer, with one file from this repo added: [ins
 
 GitHub builds the installer and rehearses it in a virtual machine: it joins a simulated Wi-Fi network and installs the image as you will, boots the result and tests it, and checks that an unsigned image is refused. Only an installer that passed is kept, and `just stick` fetches that one.
 
-The steps on the Mac and in the installer are what the rehearsal does. The steps that need the ThinkPad itself (its firmware menu, its boot menu, its own Wi-Fi card and your router, its first boot) come from Lenovo's and Fedora's documentation and have not yet been done on this laptop. Correct them here when one turns out wrong.
+The steps on the Mac and in the installer are what the rehearsal does. The steps that need the ThinkPad itself (its firmware menu, its boot menu, its own Wi-Fi card and your router, its first boot) come from Lenovo's and Fedora's documentation. All of them were followed on this laptop on 2026-12-27 and worked as written, except that Secure Boot was off in the firmware. Correct them here when one turns out wrong.
 
 ## What you need
 
 - This Mac, with this repo.
-- A USB stick of 2 GB or more. Everything on it is erased.
+- A USB stick of 2 GB or more. Everything on it is erased. If it is bigger than 130 GB, `just stick` first has you type its size, in case it is a drive that holds your files.
 - The name and password of your Wi-Fi network. The installer can join a network that takes one password, such as a home network or a phone's hotspot. It cannot join one that also wants a username, one that opens a sign-in page, or one that hides its name. Through a phone's hotspot the install uses about 3 GB of mobile data. With a network cable plugged in, it needs no Wi-Fi at all.
 - The passphrase you want for the laptop's disk. You type it at every start of the laptop. Use only letters, digits and signs that a US keyboard has, because the screen that asks for it knows no other layout.
 - About an hour: 15 minutes for the stick, 10 to 30 minutes for the install, 10 minutes for the first start.
@@ -24,14 +24,14 @@ In a terminal, in this repo:
 just stick
 ```
 
-It fetches the installer, asks you to plug in the stick, names the stick it found, and waits for you to type `erase` before it writes anything. It then asks for your Mac password, writes the stick and reads it back. It ends with "The stick is ready". It changes nothing on the laptop.
+It fetches the installer and asks you to plug in the stick. The stick must be the only USB disk plugged in, so unplug any other first. It names the stick it found, shows what the stick holds, and waits for you to type `erase` before it writes anything. It then asks for your Mac password, writes the stick and reads it back. It ends with "The stick is ready". It changes nothing on the laptop.
 
 ## 2. Check the ThinkPad's firmware, once
 
 This makes sure the laptop will start Fedora's installer with Secure Boot left on.
 
 1. Start the ThinkPad and press F1 at the Lenovo logo. The firmware's settings open.
-2. Go to Security, then Secure Boot. Secure Boot must say On. Leave it on.
+2. Go to Security, then Secure Boot. Secure Boot must say On. If it says Off, set it to On.
 3. If there is a line "Allow Microsoft 3rd Party UEFI CA", set it to On. Fedora's installer is signed with that key. If there is no such line, change nothing.
 4. Press F10 to save and leave.
 
@@ -109,7 +109,7 @@ gh workflow run installer.yml --ref main && sleep 15 &&
   gh run watch "$(gh run list --workflow installer.yml --limit 1 --json databaseId --jq '.[0].databaseId')" --exit-status
 ```
 
-It waits for the rehearsal, about 15 minutes, and shows its steps as they pass. If it ends with a green tick, run `just stick` again. If it fails, start a Claude Code session in this repo and tell it that the installer workflow failed.
+It waits for the rehearsal, about 20 minutes, and shows its steps as they pass. If it ends with a green tick, run `just stick` again. If it fails, start a Claude Code session in this repo and tell it that the installer workflow failed.
 
 ## For a session changing the installer
 

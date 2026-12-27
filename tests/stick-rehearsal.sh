@@ -7,7 +7,7 @@ scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 export FAKES=$scratch/fakes
 log=$scratch/log
-mkdir -p "$FAKES/bin" "$FAKES/dev" "$FAKES/disk" "$FAKES/artifact"
+mkdir -p "$FAKES/bin" "$FAKES/dev" "$FAKES/disk" "$FAKES/holds" "$FAKES/artifact"
 
 fake() {
   cat > "$FAKES/bin/$1"
@@ -39,6 +39,7 @@ esac
 FAKE
 
 # Each time the script looks for disks it gets the next line of disk-lists, and the last line from then on.
+# A line that says "none" is a Mac with no disk plugged in at all.
 fake diskutil << 'FAKE'
 #!/bin/sh
 plist() { printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>%s</dict></plist>\n' "$1"; }
@@ -48,11 +49,19 @@ case "$*" in
     echo "$looks" > "$FAKES/looks"
     disks=$(sed -n "${looks}p" "$FAKES/disk-lists")
     [ -n "$disks" ] || disks=$(tail -n 1 "$FAKES/disk-lists")
-    plist "<key>WholeDisks</key><array>$(printf '<string>%s</string>' $disks)</array>"
+    [ "$disks" != none ] || disks=
+    plist "<key>WholeDisks</key><array>$(for disk in $disks; do printf '<string>%s</string>' "$disk"; done)</array>"
     ;;
-  "list /dev/"*) echo "   1:   Windows_FAT_32 HOLIDAY PHOTOS   ${2#/dev/}s1" ;;
+  "list /dev/"*) cat "$FAKES/holds/${2#/dev/}" 2> /dev/null || echo "   1:   Windows_FAT_32 HOLIDAY PHOTOS   ${2#/dev/}s1" ;;
   "info -plist "*) plist "$(cat "$FAKES/disk/$3")" ;;
-  "unmountDisk /dev/"* | "eject /dev/"*) echo "$1 $2" >> "$FAKES/disk-calls" ;;
+  "unmountDisk /dev/"*)
+    if [ -e "$FAKES/the-stick-is-in-use" ]; then
+      echo "Unmount of ${2#/dev/} failed: at least one volume could not be unmounted" >&2
+      exit 1
+    fi
+    echo "$1 $2" >> "$FAKES/disk-calls"
+    ;;
+  "eject /dev/"*) echo "$1 $2" >> "$FAKES/disk-calls" ;;
   *)
     echo "unexpected diskutil call: $*" >&2
     exit 1
@@ -60,21 +69,31 @@ case "$*" in
 esac
 FAKE
 
-# The password is asked for once, by sudo -v. While it waits, the stand-in owner may swap the stick.
+# The password is asked for once, by sudo -v. While it waits, the stand-in owner may swap the stick: for one of
+# another make, for one of the same make that holds other things, or by plugging in a second disk.
 fake sudo << 'FAKE'
 #!/bin/sh
 [ "$1" = -v ] || exec "$@"
 echo asked >> "$FAKES/password-prompts"
 [ ! -e "$FAKES/the-password-is-wrong" ] || exit 1
 [ ! -e "$FAKES/the-stick-is-swapped" ] || cp "$FAKES/disk/disk8" "$FAKES/disk/disk9"
+[ ! -e "$FAKES/the-stick-is-swapped-for-its-twin" ] || echo "   1:   Windows_FAT_32 TAX RETURNS   disk9s1" > "$FAKES/holds/disk9"
+[ ! -e "$FAKES/a-disk-is-plugged-in" ] || echo "$(tail -n 1 "$FAKES/disk-lists") disk8" >> "$FAKES/disk-lists"
 FAKE
 
 # The stand-in disks are files, so a write to the wrong one would show up as a file that should not exist.
+# Nothing else under /dev is written: a rehearsal must not reach a disk of this Mac, whatever the script asks for.
 fake dd << 'FAKE'
 #!/bin/sh
 for arg in "$@"; do
   shift
-  case $arg in of=/dev/r*) arg=of=$FAKES/dev/${arg#of=/dev/r} ;; esac
+  case $arg in
+    of=/dev/r*) arg=of=$FAKES/dev/${arg#of=/dev/r} ;;
+    of=/dev/*)
+      echo "unexpected dd call: $arg" >&2
+      exit 1
+      ;;
+  esac
   set -- "$@" "$arg"
 done
 /bin/dd "$@" 2> /dev/null
@@ -95,9 +114,20 @@ done
 exec /usr/bin/cmp "$@"
 FAKE
 
+# disk <disk> <name> <bytes> <how it is attached> <built in: true or false>. A fact given as '' is one macOS does not say.
 disk() {
-  printf '<key>MediaName</key><string>%s</string><key>TotalSize</key><integer>%s</integer>' "$2" "$3" > "$FAKES/disk/$1"
-  printf '<key>BusProtocol</key><string>%s</string><key>Internal</key><%s/>' "$4" "$5" >> "$FAKES/disk/$1"
+  {
+    printf '<key>MediaName</key><string>%s</string>' "$2"
+    [ -z "$3" ] || printf '<key>TotalSize</key><integer>%s</integer>' "$3"
+    [ -z "$4" ] || printf '<key>BusProtocol</key><string>%s</string>' "$4"
+    [ -z "$5" ] || printf '<key>Internal</key><%s/>' "$5"
+  } > "$FAKES/disk/$1"
+}
+
+# plugged_in <USB disks>: what every look finds from now on, beside the disks that no stick can be.
+plugged_in() {
+  rm -f "$FAKES/looks"
+  echo "$others $*" > "$FAKES/disk-lists"
 }
 
 # rehearsals <newest first>, as GitHub lists them
@@ -126,26 +156,50 @@ expect() {
 # stick <what the owner types, one line per prompt>
 stick() { printf '%b' "$1" | (cd "$repo" && PATH="$FAKES/bin:$PATH" TMPDIR="$scratch" ./stick.sh) > "$log" 2>&1; }
 
-must_finish() { stick "$1" || expect "the run finishes" false; }
+sound() { ! grep -Eq "syntax error|unbound variable|command not found|unexpected .* call" "$log"; }
 
-must_stop() { ! stick "$1" || expect "the run stops" false; }
+must_finish() {
+  stick "$1" || expect "the run finishes" false
+  expect "the script itself does not break" sound
+}
+
+must_stop() {
+  ! stick "$1" || expect "the run stops" false
+  expect "the script itself does not break" sound
+}
+
+says() { grep -qF -- "$1" "$log"; }
+
+never_says() { ! says "$1"; }
 
 written() { cmp -s "$FAKES/artifact/os-installer.iso" "$FAKES/dev/$1"; }
 
-unchanged() { ! grep -q "A step failed" "$log" && test ! -e "$FAKES/dev/disk9"; }
+unchanged() { ! says "A step failed" && test -z "$(ls "$FAKES/dev")"; }
+
+passwords_asked() { grep -c . "$FAKES/password-prompts" 2> /dev/null || true; }
 
 head -c 10000123 /dev/urandom > "$FAKES/artifact/os-installer.iso"
 (cd "$FAKES/artifact" && shasum --algorithm 256 os-installer.iso > os-installer.iso.sha256)
+# The disks that no stick can be. The last three are as a disk can look in the moment it is plugged in: macOS lists
+# it and does not yet say every fact about it.
 disk disk0 "The Mac's own disk" 4000000000000 "Apple Fabric" true
-disk disk4 "A Thunderbolt disk" 32000000000 Thunderbolt false
-disk disk5 "A backup drive" 250000000000 USB false
-disk disk6 "A built-in card reader" 32000000000 USB true
+disk disk1 "A Thunderbolt disk" 32000000000 Thunderbolt false
+disk disk2 "A Thunderbolt drive" 2000000000000 Thunderbolt false
+disk disk3 "A built-in card reader" 32000000000 USB true
+disk disk4 "A built-in drive" 2000000000000 USB true
+disk disk5 "A disk that does not yet say how it is attached" 64000000000 '' false
+disk disk6 "A disk that does not yet say whether it is built in" 64000000000 USB ''
+disk disk7 "A disk that does not yet say its size" '' USB false
+others="disk0 disk1 disk2 disk3 disk4 disk5 disk6 disk7"
 # Smaller than the stand-in installer, as a real 1 GB stick is smaller than the real one.
-disk disk7 "An old stick" 5000000 USB false
-disk disk8 "Another Stick" 16000000000 USB false
+disk disk8 "An old stick" 5000000 USB false
 disk disk9 "Rehearsal Stick" 32000000000 USB false
-others="disk0 disk4 disk5 disk6"
-echo "$others disk9" > "$FAKES/disk-lists"
+disk disk10 "Another Stick" 16000000000 USB false
+disk disk11 "A stick as big as a stick gets" 130000000000 USB false
+disk disk12 "A drive just bigger than a stick" 131000000000 USB false
+disk disk13 "A backup drive" 250000000000 USB false
+disk disk14 "Another backup drive" 500000000000 USB false
+plugged_in disk9
 
 rehearsals ''
 must_stop ''
@@ -179,53 +233,125 @@ expect "an installer that arrives broken stops the run" grep -q "did not arrive 
 expect "an installer a week old is fetched" test "$(cat "$FAKES/downloads")" = 100
 (cd "$FAKES/artifact" && shasum --algorithm 256 os-installer.iso > os-installer.iso.sha256)
 
-# No stick at first, then two, then the right one alone.
-printf '%s\n' "$others" "$others disk8 disk9" "$others disk9" > "$FAKES/disk-lists"
-must_finish '\n\nerase\n'
+# No disk at all, then none that a stick can be, then two sticks, then a stick beside a drive, then the stick alone.
+printf '%s\n' none "$others" "$others disk9 disk10" "$others disk9 disk13" "$others disk9" > "$FAKES/disk-lists"
+must_finish '\n\n\n\nerase\n'
 expect "the broken installer was not kept, so it is fetched again" test "$(grep -c . "$FAKES/downloads")" = 2
-expect "the owner is asked to plug the stick in" grep -q "Plug the USB stick" "$log"
-expect "two sticks are named, and neither is written" grep -q "Another Stick, 16 GB" "$log"
-expect "the stick and what it holds are shown before it is erased" \
-  sh -c 'grep -q "Rehearsal Stick, 32 GB" "$1" && grep -q "HOLIDAY PHOTOS" "$1"' sh "$log"
+expect "the owner is asked to plug the stick in, as long as no USB disk is there" test "$(grep -c "Plug the USB stick" "$log")" = 2
+expect "two sticks are named, and neither is written" says "  Another Stick, 16 GB"
+expect "a stick beside a bigger USB disk is not taken: both are named" says "  A backup drive, 250 GB"
+expect "the owner is told to unplug all but the stick, each time" test "$(grep -c "Unplug all of them except the stick" "$log")" = 2
+expect "the stick is named before it is erased" says "the only USB disk plugged in: Rehearsal Stick, 32 GB."
+expect "what the stick holds is shown before it is erased" says "HOLIDAY PHOTOS   disk9s1"
+expect "the owner is told that it will be erased" says "Everything on it will be erased."
+expect "a disk no bigger than a stick is not asked for its size" never_says "size in GB"
 expect "the stick holds the installer" written disk9
 expect "no other disk was written" test "$(ls "$FAKES/dev")" = disk9
 expect "the stick was unmounted, then ejected" test "$(tr '\n' ' ' < "$FAKES/disk-calls")" = "unmountDisk /dev/disk9 eject /dev/disk9 "
-expect "the password was asked for once" test "$(grep -c . "$FAKES/password-prompts")" = 1
+expect "the password was asked for once" test "$(passwords_asked)" = 1
 expect "nothing is reported as failed along the way" sh -c '! grep -q "A step failed" "$1"' sh "$log"
 rm "$FAKES/dev/disk9"
 
-for answer in '\n' 'yes\n' ''; do
+plugged_in disk9
+for answer in '\n' 'yes\n' 'e\n' 'ERASE\n' 'do not erase\n' 'erase it\n' ''; do
   must_stop "$answer"
-  expect "anything but 'erase' stops the run" grep -q "The stick is unchanged" "$log"
+  expect "anything but 'erase' stops the run" says "Stopped. The stick is unchanged."
   expect "and leaves the stick alone" unchanged
 done
 expect "the installer is not fetched twice" test "$(grep -c . "$FAKES/downloads")" = 2
+expect "the password is not asked for before 'erase' is typed" test "$(passwords_asked)" = 1
 
 rehearsals "$(passed 150 0), $(passed 100 1)"
 touch "$FAKES/the-password-is-wrong"
 must_stop 'erase\n'
-expect "a refused password is said to be that" grep -q "did not accept the password" "$log"
+expect "a refused password is said to be that" says "did not accept the password"
 expect "and leaves the stick alone" unchanged
 expect "the installer of a newer rehearsal is fetched" test "$(tail -n 1 "$FAKES/downloads")" = 150
 expect "the older one is cleared away" test "$(ls "$scratch/os-installer")" = 150
 rm "$FAKES/the-password-is-wrong"
 
-touch "$FAKES/the-stick-is-swapped"
-must_stop 'erase\n'
-expect "a stick swapped at the password prompt stops the run" grep -q "The USB disks changed" "$log"
+# What the owner agreed to erase is one disk, by its name, its size and what it holds. Each can change at a prompt.
+for change in the-stick-is-swapped the-stick-is-swapped-for-its-twin a-disk-is-plugged-in; do
+  plugged_in disk9
+  touch "$FAKES/$change"
+  must_stop 'erase\n'
+  expect "$change at the password prompt, and the run stops" says "The USB disks changed"
+  expect "and nothing is written" unchanged
+  rm -f "$FAKES/$change" "$FAKES/holds/disk9"
+  disk disk9 "Rehearsal Stick" 32000000000 USB false
+done
+
+# A USB disk too big to pass for a stick is erased only when the owner types its size, and then 'erase'.
+plugged_in disk13
+asked=$(passwords_asked)
+for answers in '\n' '' 'erase\n' 'erase\nerase\n' '2500\nerase\n' '25\nerase\n' '2\nerase\n' '1\nerase\n' '*\nerase\n' \
+  '250 GB\nerase\n' '250GB\nerase\n' '0\nerase\n' '500\nerase\n'; do
+  must_stop "$answers"
+  expect "a big disk is named before its size is asked for" says "the only USB disk plugged in: A backup drive, 250 GB."
+  expect "what a big disk holds is shown" says "HOLIDAY PHOTOS   disk13s1"
+  expect "the owner is told why a big disk is asked about" says "it may be a drive that holds your files"
+  expect "the owner is told the size to type" says "type its size in GB, which is 250."
+  expect "anything but that size stops the run" says "the size typed was not 250. The stick is unchanged."
+  expect "and leaves the disk alone" unchanged
+done
+for answers in '250\n\n' '250\n' '250\n250\n' '250\nyes\n'; do
+  must_stop "$answers"
+  expect "the size of a big disk does not erase it without 'erase'" says "Stopped. The stick is unchanged."
+  expect "and leaves the disk alone" unchanged
+done
+expect "the password is not asked for until both are typed" test "$(passwords_asked)" = "$asked"
+
+touch "$FAKES/a-disk-is-plugged-in"
+must_stop '250\nerase\n'
+expect "a disk plugged in beside a big one at the password prompt stops the run" says "The USB disks changed"
 expect "and nothing is written" unchanged
-rm "$FAKES/the-stick-is-swapped"
-disk disk9 "Rehearsal Stick" 32000000000 USB false
+rm "$FAKES/a-disk-is-plugged-in"
 
-echo "$others disk7" > "$FAKES/disk-lists"
-rm "$FAKES/looks"
+plugged_in disk13
+must_finish '250\nerase\n'
+expect "its size and then 'erase' write a big disk" written disk13
+expect "no other disk was written" test "$(ls "$FAKES/dev")" = disk13
+rm "$FAKES/dev/disk13"
+
+plugged_in disk13 disk14
+must_stop '250\nerase\n500\nerase\n'
+expect "two big disks are named" says "  A backup drive, 250 GB"
+expect "both of them" says "  Another backup drive, 500 GB"
+expect "and neither is offered" never_says "size in GB"
+expect "end of input where the owner is to press Enter stops the run" says "Stopped. Nothing was written."
+expect "and nothing is written" unchanged
+
+plugged_in disk12
 must_stop 'erase\n'
-expect "a stick too small for the installer is refused before it is erased" grep -q "is too small" "$log"
-expect "no disk was written" test -z "$(ls "$FAKES/dev")"
+expect "a disk of 131 GB is too big to pass for a stick" says "the size typed was not 131."
+expect "and nothing is written" unchanged
 
-echo "$others disk9" > "$FAKES/disk-lists"
+plugged_in disk11
+must_finish 'erase\n'
+expect "a disk of 130 GB passes for a stick" written disk11
+expect "no other disk was written" test "$(ls "$FAKES/dev")" = disk11
+rm "$FAKES/dev/disk11"
+
+plugged_in
+must_stop '2000\nerase\n64\nerase\n'
+expect "a disk that is not USB, is built in, or does not yet say which is never offered" never_says "the only USB disk"
+expect "the owner is asked for a stick every time instead" test "$(grep -c "Plug the USB stick" "$log")" = 5
+expect "and nothing is written" unchanged
+
+plugged_in disk8
+must_stop 'erase\n'
+expect "a stick too small for the installer is refused before it is erased" says "is too small"
+expect "and nothing is written" unchanged
+
+plugged_in disk9
+touch "$FAKES/the-stick-is-in-use"
+must_stop 'erase\n'
+expect "a stick that the Mac will not let go of is said to be that" says "The Mac is still using the stick"
+expect "and nothing is written" unchanged
+rm "$FAKES/the-stick-is-in-use"
+
 touch "$FAKES/the-write-goes-wrong"
 must_stop 'erase\n'
-expect "a stick that reads back wrong stops the run" grep -q "does not hold the installer whole" "$log"
+expect "a stick that reads back wrong stops the run" says "does not hold the installer whole"
 
 echo "ok stick rehearsal"
