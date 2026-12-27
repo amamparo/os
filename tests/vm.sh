@@ -107,7 +107,6 @@ main() {
   updates
   nix_as_a_user "$1"
   selinux_denials
-  fail "on purpose, to prove that a failed run leaves stable where it is"
   exit "$failed"
 }
 
