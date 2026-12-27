@@ -96,6 +96,8 @@ installed_by_the_stick() {
     expect_output "${subvolume%:*} is the btrfs subvolume ${subvolume#*:}" "btrfs /${subvolume#*:}" \
       findmnt --noheadings --raw --output FSTYPE,FSROOT "${subvolume%:*}"
   done
+  expect_output "fstab has no line for /, which the composefs root cannot be remounted with" "" \
+    findmnt --fstab --noheadings --mountpoint /
   expect_output "the system follows the signed image, and enforces its signature" \
     "ghcr.io/amamparo/os:stable registry containerPolicy" \
     sh -c 'bootc status --json | jq -r ".status.booted.image.image | [.image, .transport, .signature] | join(\" \")"'
@@ -108,8 +110,10 @@ installed_by_the_stick() {
   expect_output "the system boots to the graphical login" graphical.target systemctl get-default
   expect "GNOME's first-boot setup is waiting for the owner" \
     timeout 300 sh -c 'until pgrep -f "^/usr/libexec/gnome-initial-setup( |\$)" > /dev/null; do sleep 5; done'
+  cat /etc/fstab /proc/cmdline
   findmnt /var/home
-  btrfs subvolume list /
+  btrfs subvolume list /sysroot
+  ostree remote list --show-urls
   mokutil --db --short
   flatpak list --system
 }

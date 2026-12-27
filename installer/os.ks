@@ -43,5 +43,8 @@ bootc switch --mutate-in-place --enforce-container-sigpolicy --transport registr
 grep -qx 'container-image-reference=ostree-image-signed:docker://ghcr.io/amamparo/os:stable' \
   /sysroot/ostree/deploy/*/deploy/*.origin
 test "$(systemctl get-default)" = graphical.target
-rm -f /etc/ostree/remotes.d/default.conf
+# The installer leaves a remote, named after the stateroot, in the repository's own config. Nothing uses it.
+ostree remote delete --if-exists default
+# The composefs root cannot be remounted with the options on this line. Anaconda stops writing it in 46.6.
+sed -i '/^[^#[:space:]]\+[[:space:]]\+\/[[:space:]]/d' /etc/fstab
 %end
