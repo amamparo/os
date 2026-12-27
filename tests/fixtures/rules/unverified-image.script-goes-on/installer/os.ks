@@ -4,6 +4,10 @@ rootpw --lock
 autopart --type=btrfs --encrypted
 ostreecontainer --transport=registry --url=ghcr.io/amamparo/os:stable
 
+%pre --interpreter=/bin/bash --erroronfail
+@installer/network.sh@
+%end
+
 %pre --erroronfail
 umask 022
 mkdir -p /etc/containers/registries.d /usr/share/pki/containers

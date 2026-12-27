@@ -4,6 +4,10 @@ rootpw --lock
 autopart --type=btrfs --encrypted --passphrase=example
 ostreecontainer --transport=registry --url=ghcr.io/amamparo/os:stable
 
+%pre --interpreter=/bin/bash --erroronfail
+@installer/network.sh@
+%end
+
 %pre --erroronfail
 set -eu
 umask 022

@@ -63,10 +63,16 @@ unverified_image() {
   fi
 }
 
-# What the kickstart's %pre script must be, to the letter. The installer fetches the image before any of the
-# image's own files exist, under a policy of its own that accepts anything. This script is all that changes that.
-installer_trust() {
+# What the kickstart's two %pre scripts must be, to the letter, each with the lines that begin and end it. The
+# first is one file, which ends only once the image can be fetched. The installer fetches the image before any
+# of the image's own files exist, under a policy of its own that accepts anything. The second script is all
+# that changes that.
+installer_scripts() {
   cat << 'SCRIPT'
+%pre --interpreter=/bin/bash --erroronfail
+@installer/network.sh@
+%end
+%pre --erroronfail
 set -eu
 umask 022
 mkdir -p /etc/containers/registries.d /usr/share/pki/containers
@@ -79,30 +85,45 @@ END
 cat > /usr/share/pki/containers/os.pub << 'END'
 @rootfs/usr/share/pki/containers/os.pub@
 END
+%end
 SCRIPT
 }
 
-script_of() {
-  awk -v start="%$1" '$1 == start { inside = 1; next } $1 == "%end" { inside = 0 } inside' "$2"
+# The sections of one kind, each from the line that begins it to its %end.
+sections_of() {
+  awk -v start="%$1" '$1 == start { inside = 1 } inside; $1 == "%end" { inside = 0 }' "$2"
 }
+
+# The files that installer/build.sh puts in place of the kickstart's @file@ lines.
+files_put_in() { sed -n 's/^@\(.*\)@$/\1/p' "$@" | tr '\n' ' '; }
 
 unverified_install() {
   kickstart=installer/os.ks
   [ -e "$kickstart" ] || return 0
   image=ghcr.io/amamparo/os:stable
 
-  [ "$(grep -E -e '^[[:space:]]*%' "$kickstart" | tr '\n' ' ')" = "%pre --erroronfail %end %post --erroronfail %end " ] ||
-    echo "unverified-image: $kickstart must hold one '%pre --erroronfail' and one '%post --erroronfail', and no other section or include"
+  sections="%pre --interpreter=/bin/bash --erroronfail %end %pre --erroronfail %end %post --erroronfail %end "
+  [ "$(grep -E -e '^[[:space:]]*%' "$kickstart" | tr '\n' ' ')" = "$sections" ] ||
+    echo "unverified-image: $kickstart must hold these sections, and no other section or include: $sections"
+
+  # installer/build.sh puts a file in place of every such line, wherever it is, and a file can hold anything.
+  files=$(installer_scripts | files_put_in)
+  [ "$(files_put_in "$kickstart")" = "$files" ] ||
+    echo "unverified-image: $kickstart must have installer/build.sh put in these files, in its %pre scripts, and no other: $files"
+
+  # installer/build.sh puts this file inside the first %pre, where a line that starts with % can end the script.
+  [ ! -e installer/network.sh ] || grep -nE -e '^[[:space:]]*%' installer/network.sh | cut -d: -f1 |
+    sed 's|.*|unverified-image: installer/network.sh, line &, starts with %, which the kickstart can read as a section of its own|'
 
   [ "$(awk '$1 == "%end" { inside = 0; next } /^[[:space:]]*%/ { inside = 1 } !inside' "$kickstart" |
     grep -E -e '^[[:space:]]*(ostreecontainer|ostreesetup|bootc|liveimg|url|cdrom|harddrive|nfs|hmc)([[:space:]]|$)')" = \
     "ostreecontainer --transport=registry --url=$image" ] ||
     echo "unverified-image: $kickstart must install $image from the registry, and nothing else"
 
-  [ "$(script_of pre "$kickstart")" = "$(installer_trust)" ] ||
-    echo "unverified-image: the %pre script of $kickstart must be, to the letter, the one in tests/checks/rules.sh"
+  [ "$(sections_of pre "$kickstart")" = "$(installer_scripts)" ] ||
+    echo "unverified-image: the %pre scripts of $kickstart must be, to the letter, the ones in tests/checks/rules.sh"
 
-  post=$(script_of post "$kickstart")
+  post=$(sections_of post "$kickstart" | sed 1d)
   { [ "$(printf '%s\n' "$post" | head -n 1)" = "set -eu" ] &&
     printf '%s\n' "$post" | grep -qxF -e "bootc switch --mutate-in-place --enforce-container-sigpolicy --transport registry $image"; } ||
     echo "unverified-image: the %post script of $kickstart must start with 'set -eu' and record $image as an image whose updates must be verified"

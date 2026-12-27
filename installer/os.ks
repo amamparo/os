@@ -20,6 +20,13 @@ autopart --type=btrfs --encrypted --luks-version=luks2
 
 ostreecontainer --transport=registry --url=ghcr.io/amamparo/os:stable
 
+# This runs before the installer reads anything above. With no way to the image it asks for a Wi-Fi network
+# and its password, and it ends only once the image can be fetched, so the disk is not erased while the image
+# is out of reach.
+%pre --interpreter=/bin/bash --erroronfail
+@installer/network.sh@
+%end
+
 # The installer fetches the image under its own policy, which accepts anything. This gives it the image's policy.
 %pre --erroronfail
 set -eu

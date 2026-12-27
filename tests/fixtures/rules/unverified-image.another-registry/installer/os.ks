@@ -4,6 +4,10 @@ rootpw --lock
 autopart --type=btrfs --encrypted
 ostreecontainer --transport=registry --url=docker.io/someone/os:stable
 
+%pre --interpreter=/bin/bash --erroronfail
+@installer/network.sh@
+%end
+
 %pre --erroronfail
 set -eu
 umask 022

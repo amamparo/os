@@ -106,6 +106,8 @@ installed_by_the_stick() {
   refuses test-unsigned 'A signature was required, but no signature exists'
   refuses test-foreign-key 'cryptographic signature verification failed'
   expect "the installer left no ostree remote" sh -c 'remotes=$(ostree remote list) && [ -z "$remotes" ]'
+  expect "the installer's Wi-Fi profile, which holds the password, stayed behind" \
+    sh -c '! grep -rqs -e type=wifi /etc/NetworkManager/system-connections'
   expect "root has no password" sh -c 'getent shadow root | cut -d: -f2 | grep -q "^[!*]"'
   expect_output "the system boots to the graphical login" graphical.target systemctl get-default
   expect "GNOME's first-boot setup is waiting for the owner" \
@@ -116,6 +118,7 @@ installed_by_the_stick() {
   ostree remote list --show-urls
   mokutil --db --short
   flatpak list --system
+  ls -l /etc/NetworkManager/system-connections
 }
 
 # What Fedora's own base is denied on every boot of this VM. Nothing here comes from this image:

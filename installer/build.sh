@@ -37,10 +37,14 @@ kickstart_for() {
   } { print }' installer/os.ks | sed "s|$image:stable|$image:$1|"
 }
 
+# iso_for <tag> <boot options> <ISO> [a script the installer runs before the kickstart's own]
 iso_for() {
-  local tag=$1 options=$2 iso=$3 work
+  local tag=$1 options=$2 iso=$3 first=${4:-} work
   work=$(mktemp -d)
-  kickstart_for "$tag" > "$work/os.ks"
+  {
+    [[ -z $first ]] || printf '%%pre --interpreter=/bin/bash --erroronfail\n%s\n%%end\n' "$(< "$first")"
+    kickstart_for "$tag"
+  } > "$work/os.ks"
   ksvalidator --version F45 "$work/os.ks"
   rm -f "$iso"
   mkksiso --ks "$work/os.ks" --cmdline "$options" "/out/$fedora_iso" "$iso"
@@ -62,3 +66,5 @@ mkdir -p /out/rehearsal
 for tag in stable test-unsigned test-foreign-key; do
   iso_for "$tag" "$boot_options console=ttyS0" "/out/rehearsal/$tag.iso"
 done
+# The owner installs over Wi-Fi. This one finds a simulated network in range, and no other way to the image.
+iso_for stable "$boot_options console=ttyS0" /out/rehearsal/wifi.iso tests/access-point.sh

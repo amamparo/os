@@ -38,7 +38,7 @@ fetch_installer() {
 $new_installer" ;;
     success) ;;
     queued | in_progress | requested | waiting | pending)
-      die "GitHub is rehearsing a new installer right now. Run this again when it has finished: a rehearsal takes about 45 minutes." ;;
+      die "GitHub is rehearsing a new installer right now. Run this again when it has finished: a rehearsal takes about 15 minutes." ;;
     *) die "The newest rehearsal of the installer, on $day, did not pass, so there is no installer that is safe to use.
 Start a Claude Code session in this repo and tell it that the installer workflow failed." ;;
   esac

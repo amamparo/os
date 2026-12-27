@@ -1,6 +1,7 @@
 #!/bin/bash
-# Rehearses the USB installer in a VM with Secure Boot on. It installs the signed image the way the owner
-# will, boots the result and tests it, then shows that the installer refuses what the laptop must refuse.
+# Rehearses the USB installer in a VM with Secure Boot on. It joins a Wi-Fi network and installs the signed
+# image the way the owner will, boots the result and tests it. Then it shows that the installer refuses what
+# the laptop must refuse, and that with no way to the image it never gets as far as the disk.
 # Usage: install.sh <directory of rehearsal ISOs> <work directory>
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -10,7 +11,16 @@ mkdir -p "$2"
 work=$(cd "$2" && pwd)
 firmware=/usr/share/OVMF
 passphrase=Rehearsal-disk-passphrase-7421
+# The password of the network that tests/access-point.sh simulates. It holds what nmcli reads specially in a
+# password file: a backslash, a colon, and spaces inside and at the end.
+wifi_password='Rehearsal wifi\134:5093 '
+wrong_wifi_password=Rehearsal-wrong-password-2816
+# Every form a kept password could take: as typed, as installer/network.sh hands it to nmcli, and as
+# NetworkManager writes it in a saved profile.
+kept_passwords=("$wifi_password" 'Rehearsal\040wifi\134134:5093\040' 'Rehearsal wifi\\134:5093' "$wrong_wifi_password")
 ssh_port=2222
+# A machine has one network card, on QEMU's own network, unless a case takes it away.
+network=(-netdev "user,id=net,hostfwd=tcp:127.0.0.1:$ssh_port-:22" -device "virtio-net-pci,netdev=net")
 vm=
 log=
 
@@ -44,7 +54,7 @@ start_vm() {
     -drive "if=pflash,format=raw,unit=0,readonly=on,file=$firmware/OVMF_CODE_4M.ms.fd" \
     -drive "if=pflash,format=raw,unit=1,file=$machine.vars" \
     -drive "if=none,id=disk,format=qcow2,file=$machine.qcow2" -device nvme,drive=disk,serial=rehearsal \
-    -netdev "user,id=net,hostfwd=tcp:127.0.0.1:$ssh_port-:22" -device virtio-net-pci,netdev=net \
+    "${network[@]}" \
     -device virtio-serial -chardev "file,id=installer,path=$log.installer" \
     -device virtserialport,chardev=installer,name=org.fedoraproject.anaconda.log.0 \
     -chardev "stdio,id=console,signal=off,logfile=$log.console" -serial chardev:console \
@@ -54,7 +64,7 @@ start_vm() {
 }
 
 # What the installer's screen says when it gives up. It then waits for a key, with the VM still running.
-gave_up='The following error occurred|There was an error running the kickstart script|An unknown error has occurred'
+gave_up='The following error occurred|There was an error running the kickstart script|An unknown error has occurred|ScriptError'
 
 # said <console|installer> <pattern>
 said() { grep --quiet --text --extended-regexp -- "$2" "$log.$1" 2> /dev/null; }
@@ -72,10 +82,23 @@ await() {
 
 type_line() { printf '%s\r' "$1" >&7; }
 
-# What the owner does at the installer: type the disk passphrase twice, then start the install.
-start_install() {
+# boot_installer <machine> [ISO, when it is not named after the machine]
+boot_installer() {
   start_vm "$1" "install-$1" -device qemu-xhci \
-    -drive "if=none,id=stick,format=raw,readonly=on,file=$isos/$1.iso" -device usb-storage,drive=stick,bootindex=0
+    -drive "if=none,id=stick,format=raw,readonly=on,file=$isos/${2:-$1}.iso" -device usb-storage,drive=stick,bootindex=0
+}
+
+# What the owner does when the installer has no way to the image: pick the network and type its password.
+# join_wifi <try> <password>
+join_wifi() {
+  await console "Try $1\. Network number" 300
+  type_line 1
+  await console "Try $1\. Password" 60
+  type_line "$2"
+}
+
+# What the owner does next: type the disk passphrase twice, then start the install.
+start_install() {
   await console 'Passphrase: ' 900
   type_line "$passphrase"
   await console 'Passphrase \(confirm\): ' 60
@@ -84,33 +107,62 @@ start_install() {
   type_line b
 }
 
+# The first password is wrong, so the installer has to ask again. Neither may show anywhere.
 # The kickstart turns the machine off once the install is done. An install that fails shows why and waits.
-installs() {
+installs_over_wifi() {
   local deadline=$((SECONDS + 3600 * ${SLOWNESS:-1}))
-  start_install "$1"
+  boot_installer wifi
+  await console '1  rehearsal-wifi  WPA2' 900
+  join_wifi 1 "$wrong_wifi_password"
+  await console 'That did not work' 120
+  join_wifi 2 "$wifi_password"
+  await console 'The image can be fetched\.' 120
+  start_install
   while kill -0 "$vm" 2> /dev/null; do
-    ! said console "$gave_up" || die "The installer gave up on $1."
-    ((SECONDS < deadline)) || die "The install of $1 did not finish within an hour."
+    ! said console "$gave_up" || die "The installer gave up on the install over Wi-Fi."
+    ((SECONDS < deadline)) || die "The install over Wi-Fi did not finish within an hour."
     sleep 2
   done
   wait "$vm" || die "The VM ended badly after the install."
   vm=
-  said installer 'The installation has finished' || die "The VM stopped before the install of $1 had finished."
-  echo "ok   the installer installed $1"
+  said installer 'The installation has finished' || die "The VM stopped before the install had finished."
+  ! grep --quiet --text --fixed-strings "${kept_passwords[@]/#/--regexp=}" "$log.console" "$log.installer" ||
+    die "A Wi-Fi password that was typed shows on the installer's screen or in its log."
+  echo "ok   the installer joined a Wi-Fi network and installed stable over it"
 }
 
 refuses() {
-  start_install "$1"
+  boot_installer "$1"
+  start_install
   await installer "$2" 1200
   await console 'The following error occurred while installing the payload' 120
+  if ! said console 'The image can be fetched\.' || said console 'Network number'; then
+    die "The installer asked for a Wi-Fi network on a machine with a cable that works."
+  fi
   stop_vm
   echo "ok   the installer refused $1: $2"
+}
+
+# With no way to the image the installer asks, and asks again, and never gets as far as the disk.
+stops_without_a_network() {
+  local network=(-nic none)
+  boot_installer no-network stable
+  await console 'No Wi-Fi network was found' 900
+  await console 'Try 1\. Network number' 60
+  type_line ''
+  await console 'Try 2\. Network number' 300
+  ! said console 'Passphrase' || die "The installer went on to the disk with no way to the image."
+  stop_vm
+  qemu-img create -q -f qcow2 "$work/blank.qcow2" 40G
+  qemu-img compare -q "$work/no-network.qcow2" "$work/blank.qcow2" ||
+    die "The installer changed the disk with no way to the image."
+  echo "ok   the installer without a network asked for Wi-Fi and left the disk as it was"
 }
 
 # The first boot of what was installed. The passphrase is typed at the prompt, as the owner types it.
 # The key and the unit that let the test in reach the VM as firmware strings, so the kickstart carries neither.
 tests_pass() {
-  local in_vm sshd
+  local in_vm sshd found
   rm -f "$work/key" "$work/key.pub"
   ssh-keygen -q -t ed25519 -N '' -f "$work/key"
   sshd=$(printf '[Unit]\nWants=sshd.service\n' | base64 --wrap 0)
@@ -127,10 +179,17 @@ tests_pass() {
     sleep 5
   done
   "${in_vm[@]}" sh -s -- "$(jq --raw-output .nodes.nixpkgs.locked.rev flake.lock)" installer < tests/vm.sh
+  # The installer copies its logs, its kickstart and its saved network profiles to the installed system.
+  found=0
+  printf '%s\n' "${kept_passwords[@]}" | "${in_vm[@]}" grep --recursive --text --fixed-strings \
+    --files-with-matches --file=- /etc /var/log /var/roothome || found=$?
+  ((found == 1)) || die "The installed system holds a Wi-Fi password that was typed at the installer."
+  echo "ok   the installed system holds neither Wi-Fi password"
   stop_vm
 }
 
-installs stable
-tests_pass stable
+installs_over_wifi
+tests_pass wifi
 refuses test-unsigned 'A signature was required, but no signature exists'
 refuses test-foreign-key 'cryptographic signature verification failed'
+stops_without_a_network
