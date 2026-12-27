@@ -6,26 +6,19 @@ The repo is public: paste no serial numbers, MAC addresses or account names.
 
 ## After the install (Phase 3)
 
-The owner types these on the laptop once the image is installed ([runbooks/install.md](runbooks/install.md)). They are read-only: nothing is flashed or changed. They were written from documentation on 2026-12-26 and have not been run on this device: correct them here when one is wrong.
+The owner types this on the laptop once the image is installed ([runbooks/install.md](runbooks/install.md)), in a terminal, from their own account:
 
 ```sh
-findmnt /var/home
-sudo btrfs subvolume list /
-lsblk -f
-cat /proc/cmdline
-getenforce
-mokutil --sb-state
-mokutil --db --short
-sudo bootc status
-systemctl is-enabled bootc-fetch-apply-updates.timer
-ls -ld /opt /usr/local
-rpm -q bootc systemd flatpak
-sudo ausearch -m AVC,USER_AVC,SELINUX_ERR -ts boot
-ls -Z /sysroot/.bootc-aleph.json
-systemctl status mcelog --no-pager
+curl -fsSL https://raw.githubusercontent.com/amamparo/os/main/tests/vm.sh | sudo sh -s laptop
 ```
 
-`systemctl is-enabled`, `ls -ld` and `rpm -q` settle points the research could only read from a neighbouring image (see "Open questions" in [research-2026-12.md](research-2026-12.md)). The last three show what the installed image is denied by SELinux, and what fails, on this device. Expected: a few denials for `chcon` from `tuned_t`, "No such file or directory", and mcelog running.
+That is [tests/vm.sh](../tests/vm.sh), the test the installer's rehearsal puts its VM through, in its mode for the laptop. It runs the same checks, as the owner's own account, and it adds, stops and installs nothing. It runs as root what `main` holds, which is what the laptop already trusts for its image.
+
+It names each check as it ends, and finishes with `ok   laptop: all ... checks passed` or with `FAIL laptop`. After a check that failed it shows what it found. If no last line starts with one of those, the check did not run or did not finish: a mistyped address ends with an error from `curl` and nothing else. Near the end the screen can stand still for a minute or two.
+
+`/run/os-laptop-check.txt` keeps the whole report until the laptop is next turned off. It names the account and the saved Wi-Fi networks, so it is not for the repo or for anywhere public.
+
+This is the device half of Phase 3's go or no-go: Nix builds in its sandbox for a user under enforcing SELinux, with no denial beyond the ones Fedora's base causes by itself ([decisions.md](decisions.md), Accepted limits). It also shows what fails on this device and in no VM. What is the same on every machine that runs the image, such as where `/opt` and `/usr/local` point and the versions of bootc, systemd and flatpak, is in the rehearsal's log.
 
 ## The workload (Phase 5)
 

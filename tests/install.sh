@@ -179,6 +179,13 @@ tests_pass() {
     sleep 5
   done
   "${in_vm[@]}" sh -s -- "$(jq --raw-output .nodes.nixpkgs.locked.rev flake.lock)" installer < tests/vm.sh
+  # What the owner runs on the installed laptop, with sudo from an account of their own. The run above
+  # made an account, and stopped the timer that the laptop's check must find waiting.
+  "${in_vm[@]}" systemctl start os-update.timer
+  "${in_vm[@]}" env SUDO_USER=probe sh -s -- laptop < tests/vm.sh || {
+    "${in_vm[@]}" cat /run/os-laptop-check.txt || true
+    die "The check that the owner runs on the installed laptop failed in the VM."
+  }
   # The installer copies its logs, its kickstart and its saved network profiles to the installed system.
   found=0
   printf '%s\n' "${kept_passwords[@]}" | "${in_vm[@]}" grep --recursive --text --fixed-strings \
