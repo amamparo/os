@@ -37,3 +37,11 @@ keys:
 # Try `just keys` on a scratch copy with stand-ins for GitHub, the clipboard, the browser and Google.
 keys-rehearsal:
     @tests/keys-rehearsal.sh
+
+# Make the USB stick that installs the laptop, guided step by step. It asks before it erases the stick.
+stick:
+    @./stick.sh
+
+# Try `just stick` with stand-ins for GitHub, the disks and the password prompt. Runs on a Mac only.
+stick-rehearsal:
+    @tests/stick-rehearsal.sh

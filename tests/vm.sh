@@ -1,6 +1,7 @@
 #!/bin/sh
 # Run as root inside the test VM, on a disk-installed, booted copy of the image.
-# Usage: vm.sh <nixpkgs revision>. Every check runs, so one CI run shows every failure.
+# Usage: vm.sh <nixpkgs revision> [installer]. Every check runs, so one CI run shows every failure.
+# With "installer", the VM was installed by the USB installer, and what only that leaves is checked too.
 set -u
 
 failed=0
@@ -48,7 +49,7 @@ updates() {
   expect_output "the update timer is enabled" enabled systemctl is-enabled os-update.timer
   expect_output "the update timer is waiting" active systemctl is-active os-update.timer
   expect_output "the stock timer that reboots is disabled" disabled systemctl is-enabled bootc-fetch-apply-updates.timer
-  # This VM follows no registry, so an update run that came due mid-test would fail.
+  # An update run that came due mid-test would change what the later checks look at.
   systemctl stop os-update.timer
 }
 
@@ -71,6 +72,46 @@ EOF
   expect_as_user "a user fetches a package from the cache and runs it" \
     "nix run github:NixOS/nixpkgs/$1#hello"
   ls -Zd /var/nix /nix /nix/store /nix/var/nix/daemon-socket
+}
+
+refuses() {
+  if output=$(skopeo copy "docker://ghcr.io/amamparo/os:$1" dir:/var/tmp/refused 2>&1); then
+    fail "the installed system refuses $1"
+  elif printf '%s\n' "$output" | grep -qF -e "$2"; then
+    echo "ok   the installed system refuses $1"
+  else
+    fail "the installed system refuses $1 for the expected reason"
+    printf '%s\n' "$output"
+  fi
+}
+
+# Run before any account is added: GNOME offers its first-boot setup only while there is none.
+installed_by_the_stick() {
+  expect "Secure Boot is on" sh -c 'mokutil --sb-state | grep -qx "SecureBoot enabled"'
+  expect_output "the hostname is thinkpad" thinkpad hostname
+  expect "the disk is unlocked from LUKS2" sh -c \
+    'cryptsetup status "$(findmnt --noheadings --nofsroot --output SOURCE /sysroot)" | grep -q "type: *LUKS2"'
+  expect "the kernel is told which disk to unlock" grep -q 'rd\.luks\.uuid=' /proc/cmdline
+  for subvolume in /sysroot:root /var:var /var/home:home; do
+    expect_output "${subvolume%:*} is the btrfs subvolume ${subvolume#*:}" "btrfs /${subvolume#*:}" \
+      findmnt --noheadings --raw --output FSTYPE,FSROOT "${subvolume%:*}"
+  done
+  expect_output "the system follows the signed image, and enforces its signature" \
+    "ghcr.io/amamparo/os:stable registry containerPolicy" \
+    sh -c 'bootc status --json | jq -r ".status.booted.image.image | [.image, .transport, .signature] | join(\" \")"'
+  expect "the installer's own policy file stayed behind" test ! -e /etc/containers/policy.json
+  expect "the image's policy accepts the next update" bootc upgrade --check
+  refuses test-unsigned 'A signature was required, but no signature exists'
+  refuses test-foreign-key 'cryptographic signature verification failed'
+  expect "the installer left no ostree remote" sh -c 'remotes=$(ostree remote list) && [ -z "$remotes" ]'
+  expect "root has no password" sh -c 'getent shadow root | cut -d: -f2 | grep -q "^[!*]"'
+  expect_output "the system boots to the graphical login" graphical.target systemctl get-default
+  expect "GNOME's first-boot setup is waiting for the owner" \
+    timeout 300 sh -c 'until pgrep -f "^/usr/libexec/gnome-initial-setup( |\$)" > /dev/null; do sleep 5; done'
+  findmnt /var/home
+  btrfs subvolume list /
+  mokutil --db --short
+  flatpak list --system
 }
 
 # What Fedora's own base is denied on every boot of this VM. Nothing here comes from this image:
@@ -104,6 +145,7 @@ main() {
   expect "the system is a deployed image" test -e /run/ostree-booted
   expect "the system files are read-only" sh -c '! touch /usr/os-probe'
   boot
+  [ "${2:-}" != installer ] || installed_by_the_stick
   updates
   nix_as_a_user "$1"
   selinux_denials

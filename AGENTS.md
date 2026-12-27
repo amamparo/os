@@ -36,7 +36,9 @@ These add to `TODO.md`; they repeat none of it.
 - The `flake` image stays on the Nix version Fedora ships, so the lock file is checked by the Nix that reads it on the laptop.
 - Keys and secret values are the owner's alone. The owner makes them with `just keys`, which `docs/runbooks/keys.md` describes. Never ask for one, and never run `just keys`, `keys.sh` or that runbook's commands.
 - `just keys-rehearsal` is the test for `keys.sh`. It runs on a scratch copy with throwaway keys, so you may run it, and it must pass after any change to `keys.sh`. It needs a container runtime on the host, so `just check` does not include it.
-- The image's boot test is `tests/vm.sh`. It runs only in the pipeline's VM, so a change to it, to a unit or to the Containerfile is proven by a pipeline run. `just build` proves only that the image builds and passes its own assertions.
+- `just stick-rehearsal` is the test for `stick.sh`. It runs on a Mac against stand-in disks, so you may run it, and it must pass after any change to `stick.sh`. Never run `just stick` or `stick.sh`: they erase a disk.
+- The USB installer is proven by the `installer` workflow, which builds it, installs the signed image with it in a VM, boots the result and sees both fixtures refused. A change to `installer/`, `tests/install.sh` or `tests/vm.sh` is proven by a run of it, and the owner's stick is only ever written from an installer that passed.
+- The image's boot test is `tests/vm.sh`. It runs only in the two workflows' VMs, so a change to it, to a unit or to the Containerfile is proven by a pipeline run. `just build` proves only that the image builds and passes its own assertions.
 
 ## Traps
 
@@ -45,6 +47,8 @@ These add to `TODO.md`; they repeat none of it.
 - Nothing from the Nix store is installed as a system unit.
 - The pipeline commits to `main` every day and is the only writer of `base.lock`. Pull before you commit.
 - The image's policy refuses local images too (`containers-storage:` and image tar files), not only unsigned ones from the registry. The pipeline's VM therefore boots a copy of the image with an open policy. A test that needs a wider policy changes that copy, and `rootfs/usr/share/containers/policy.json` stays as it is.
+- Fedora's installer fetches the image under its own policy, which accepts anything. The kickstart's `%pre` gives it the image's policy, registries.d entry and key, and `--erroronfail` stops the install if that fails.
+- A text-mode kickstart install boots to a console unless the kickstart says `xconfig --startxonboot`, and the account is made only by GNOME's first-boot setup, which `firstboot --disable` would hide. Either mistake leaves a laptop nobody can sign in to.
 - A Home Manager file is a symlink into `/nix/store`. A Flatpak sandbox cannot see it, and an app that rewrites its own settings breaks on it. Such files are written as real files at activation.
 
 ## Writing docs here

@@ -1,0 +1,75 @@
+name: installer
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - installer/**
+      # The installer carries its own copy of the image's policy and key.
+      - rootfs/usr/share/containers/**
+      - rootfs/usr/share/pki/containers/**
+      - tests/install.sh
+      - tests/vm.sh
+      - .github/workflows/installer.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installer
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  installer:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Prepare the runner
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+          docker image prune --all --force > /dev/null
+
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+          sudo apt-get update
+          sudo apt-get install --yes ovmf-generic qemu-system-x86 qemu-utils
+          df --human-readable /
+
+      - name: Build the installer
+        run: installer/build.sh "$RUNNER_TEMP/installer"
+
+      - name: Install the signed image in a VM, boot it and test it
+        timeout-minutes: 120
+        run: tests/install.sh "$RUNNER_TEMP/installer/rehearsal" "$RUNNER_TEMP/rehearsal"
+
+      - name: Show what the VMs said
+        if: failure()
+        run: |
+          df --human-readable /
+          for log in "$RUNNER_TEMP"/rehearsal/*.console "$RUNNER_TEMP"/rehearsal/*.installer; do
+            echo "::group::$log"
+            grep --text --invert-match NetworkManager "$log" | tail --lines 200 || true
+            echo "::endgroup::"
+          done
+
+      # Only an installer whose rehearsal passed is kept, and this is the one the owner writes to the stick.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: os-installer
+          path: |
+            ${{ runner.temp }}/installer/os-installer.iso
+            ${{ runner.temp }}/installer/os-installer.iso.sha256
+          if-no-files-found: error
+          compression-level: 0
