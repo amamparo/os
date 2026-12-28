@@ -1,6 +1,6 @@
 # Keys
 
-One command, `just keys`, makes the two keys this repo needs and locks the backup settings into it. This page says what that command does, what you will see, and what to do when it stops. Rotation is added in Phase 3 of [the plan](../plan.md).
+One command, `just keys`, makes the two keys this repo needs and locks the backup settings into it. This page says what that command does, what you will see, and what to do when it stops. "Replacing a key" says what to do when one is lost or has leaked.
 
 ## What the keys are for
 
@@ -96,6 +96,42 @@ printf '%s' "$value" | jq -Rs . | sops set --value-stdin secrets/thinkpad.json '
 ```
 
 After the first command, paste the line from the `os secrets key` note that starts `AGE-SECRET-KEY`, press Enter, then Ctrl-D. The name in the last command is the secret to change.
+
+## Replacing a key
+
+Do not delete a key's file and run `just keys` again to replace a key that is in use. It makes a new key, and the laptop or the backup still depends on the old one. Start a Claude Code session in this repo, say which key and whether it was lost or has leaked, and let it follow the part below. No replacement has been done yet, and no script guides one: the session writes that script, with its rehearsal, before the owner touches a key.
+
+### The image signing key
+
+The laptop accepts only images signed by a key it already holds. The new key therefore reaches the laptop inside an image that the old key signed, and only then does GitHub start signing with it. In the wrong order, the laptop refuses every later image, and the way back is a new install from the stick.
+
+1. **Trust both.** Make the new pair. Its private half goes to the password manager, not yet to GitHub. Commit its public half beside `os.pub`, and in `policy.json` replace `keyPath` with `keyPaths`, listing both files in the one entry. Two separate entries would mean that an image needs both signatures. The installer carries its own copy of the policy and keys, so `installer/os.ks` and the rule that lists its files change in the same commit. GitHub still signs with the old key.
+2. **Wait for the laptop.** The owner restarts into that image. `sudo bootc status` must name it as the booted one, and `/usr/share/pki/containers` must hold both keys.
+3. **Sign with the new one.** Give GitHub the new key and passphrase as `SIGNING_KEY` and `SIGNING_PASSPHRASE` in the `signing` environment. Run the pipeline. The laptop takes that image, and the owner restarts into it.
+4. **Drop the old one.** Commit the policy with the new key alone. From here the laptop refuses every image from before step 3, so going back that far by tag is no longer possible. Run the `installer` workflow once `stable` has moved, because the older installer trusts the old key.
+
+If the key leaked, take the same steps in the same order, without days between them. Whoever holds the key also needs write access to the package on GitHub to reach the laptop, so check that access first.
+
+If only the password manager's copy is lost, GitHub can still sign, and the same steps apply. If GitHub's copy is lost too, restore it from the password manager. If both are gone, the laptop has to be installed again.
+
+`keyPaths` was tried with Fedora 45's skopeo 1.25.1 on 2026-12-28: with both keys listed it accepted `stable` and refused `test-foreign-key`, and with two entries it refused `stable`.
+
+### The secrets key
+
+A new key protects only what is locked from then on. Every older version of `secrets/thinkpad.json` stays public in the git history, and the old key opens it. If the key leaked, each value in the file has to be replaced as well.
+
+**Before the first backup exists (Phase 7)** nothing depends on the old values:
+
+1. In the Google account's list of connected apps, remove the backup app's access. On Healthchecks, make a new check and delete the old one, which gives a new ping URL. If the key leaked, also give the Google client a new secret.
+2. Delete `.sops.yaml` and `secrets/thinkpad.json` together, and run `just keys`. It makes a new key and asks for the three things again.
+
+**Once a backup exists,** `just keys` must not make the file afresh: it would invent a new restic password, which does not open the backup.
+
+1. While the laptop still works, it holds the key and the restic password. Add a new password to the backup there (`restic key add`), check that it opens the backup, and only then remove the old one (`restic key remove`).
+2. Lock the file to the new key with the new values, and commit it.
+3. Put the new key on the laptop, and check that a backup runs.
+
+If the key and the laptop are both gone, the backup cannot be opened by anyone. That is why the password manager's copy matters.
 
 ## For whoever changes `keys.sh`
 

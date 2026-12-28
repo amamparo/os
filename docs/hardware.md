@@ -6,7 +6,7 @@ The repo is public: paste no serial numbers, MAC addresses or account names.
 
 ## After the install (Phase 3)
 
-The owner types this on the laptop once the image is installed ([runbooks/install.md](runbooks/install.md)), in a terminal, from their own account:
+The owner restarts the laptop once after the first start, and then types this in a terminal, from their own account:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/amamparo/os/main/tests/vm.sh | sudo sh -s laptop
@@ -17,6 +17,8 @@ That is [tests/vm.sh](../tests/vm.sh), the test the installer's rehearsal puts i
 It names each check as it ends, and finishes with `ok   laptop: all ... checks passed` or with `FAIL laptop`. After a check that failed it shows what it found. If no last line starts with one of those, the check did not run or did not finish: a mistyped address ends with an error from `curl` and nothing else. Near the end the screen can stand still for a minute or two.
 
 `/run/os-laptop-check.txt` keeps the whole report until the laptop is next turned off. It names the account and the saved Wi-Fi networks, so it is not for the repo or for anywhere public.
+
+The restart matters. The check reads what SELinux denied since the laptop last started, and GNOME's first-boot setup makes the account with `useradd` in a domain that Fedora's policy lets write to systemd's `io.systemd.NamespaceResource` socket and not read it. That leaves five denials, all from Fedora's own base, in the start that made the account and in no later one. The rehearsal never shows them, because its test account is made by root directly.
 
 This is the device half of Phase 3's go or no-go: Nix builds in its sandbox for a user under enforcing SELinux, with no denial beyond the ones Fedora's base causes by itself ([decisions.md](decisions.md), Accepted limits). It also shows what fails on this device and in no VM. What is the same on every machine that runs the image, such as where `/opt` and `/usr/local` point and the versions of bootc, systemd and flatpak, is in the rehearsal's log.
 
@@ -65,17 +67,17 @@ Seen on this machine under the owner's previous setup, recorded on 2026-12-26. T
 
 ## Recorded facts
 
-Filled in from the commands under "After the install".
+From the check under "After the install", run on 2026-12-28. It passed after a restart; the run before it failed only on the `useradd` denials described there.
 
 | Fact | Value |
 |---|---|
-| Home is its own btrfs subvolume, mounted at `/var/home` | |
-| Root is LUKS-encrypted (`rd.luks.*` on the kernel command line) | |
-| SELinux mode | |
-| Secure Boot state | |
-| Stock `bootc-fetch-apply-updates.timer` state | |
-| `/opt` and `/usr/local` are links into `/var` | |
-| Versions of bootc, systemd, flatpak | |
+| Home is its own btrfs subvolume, mounted at `/var/home` | Yes |
+| Root is LUKS-encrypted (`rd.luks.*` on the kernel command line) | Yes, LUKS2 |
+| SELinux mode | Enforcing, with no denial beyond Fedora's own |
+| Secure Boot state | On (it was off in the firmware before the install) |
+| Stock `bootc-fetch-apply-updates.timer` state | Disabled |
+| `/opt` and `/usr/local` are links into `/var` | Yes, read in the rehearsal's VM |
+| Versions of bootc, systemd, flatpak | 1.17.1, 262.2, 1.18.6, read in the rehearsal's VM on 2026-12-27 |
 
 ## Decisions from the checklist
 
