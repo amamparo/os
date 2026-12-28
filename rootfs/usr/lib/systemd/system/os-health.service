@@ -1,0 +1,15 @@
+[Unit]
+Description=Write the state of the host to /run/os/health.json
+# What these change at a start is read here. Not os-update.service: a report must not wait for a slow download.
+After=bootloader-update.service os-snapshots.service snapper-timeline.service
+OnFailure=os-failed@%n.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+# The request goes first, so that one made during this run gets a run of its own.
+ExecStartPre=/usr/bin/rm -f /run/os-health.request
+ExecStart=/usr/libexec/os/health
+RuntimeDirectory=os
+RuntimeDirectoryPreserve=yes
+TimeoutStartSec=10min

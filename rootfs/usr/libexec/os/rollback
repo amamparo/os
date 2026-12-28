@@ -1,0 +1,100 @@
+#!/bin/sh
+# Chooses which of the two installed systems the next restart starts, and holds updates so that it stays.
+# It asks which one, because `bootc rollback` only swaps the two: after the older system was picked in the boot
+# menu the broken one is still next, and a second swap undoes the first.
+set -eu
+[ "$(id -u)" = 0 ] || { echo "Start this with sudo."; exit 1; }
+
+# `bootc rollback` chooses between the running system and the first other one in the boot order, and it throws
+# away an update that has not started yet.
+read_installed() {
+  status=$(rpm-ostree status --json)
+  installed=$(printf '%s' "$status" | jq --raw-output '
+    def fields: .id // "none", "\(.version), built on \(.timestamp // 0 | strftime("%Y-%m-%d"))",
+      ."container-image-reference-digest" // "none";
+    (.deployments | map(select(.booted))[0] // error("no system is running")) as $running
+    | (.deployments | map(select(.staged | not))) as $started
+    | ($started | map(select(.booted | not))[0]) as $other
+    | .deployments[0] as $next
+    | [($running | fields), ($other | fields), ($next | fields), $next.staged, ($started | length)] | join("\t")')
+  IFS=$(printf '\t') read -r running running_name running_digest other other_name other_digest \
+    next next_name next_digest next_staged count << END
+$installed
+END
+}
+
+read_installed
+if [ "$other" = none ]; then
+  echo "Only one system is installed, so there is none to go back to. docs/plan.md, \"Rollback paths\", has the way to an older one."
+  exit 1
+fi
+
+echo "This chooses between two installed systems:"
+echo "  1  $running_name. It is running now."
+echo "  2  $other_name."
+if [ "$count" -gt 2 ]; then
+  echo "More are installed. To use one of those, pick it in the boot menu first. To list them: /usr/libexec/os/generations"
+fi
+# An update can be system 2 once more: the broken one, fetched again after the boot menu was used to leave it.
+thrown_away=
+if [ "$next_staged" = true ] && [ "$next_digest" != "$other_digest" ]; then
+  thrown_away=", and over $next_name, $next_digest"
+  echo "The next restart would start an update that is not one of them: $next_name. Going on throws it away."
+elif [ "$next" = "$running" ]; then
+  echo "The next restart starts 1."
+else
+  echo "The next restart starts 2."
+fi
+printf 'Which one should start from now on? Type 1 or 2: '
+read -r answer || answer=
+case $answer in
+  1) wanted=$running wanted_name=$running_name left="$other_name, $other_digest" ;;
+  2) wanted=$other wanted_name=$other_name left="$running_name, $running_digest" ;;
+  *) echo "Nothing has changed."; exit 1 ;;
+esac
+
+echo
+echo "To make that so, this puts updates on hold, stops one that is being fetched, and runs:"
+if [ "$next" = "$wanted" ]; then
+  echo "  nothing else, because it is already the next to start"
+else
+  echo "  bootc rollback"
+fi
+echo "Files, apps and their settings stay as they are."
+if [ "$wanted" = "$other" ]; then
+  echo "The system's own settings go back to what they were in 2. Wi-Fi networks and printers that were added since, and"
+  echo "a password that was changed since, are not in it."
+fi
+printf 'To go on, type yes: '
+read -r answer || answer=
+[ "$answer" = yes ] || { echo "Nothing has changed."; exit 1; }
+
+# An earlier choice no longer counts: `release` takes the system named here for the one that was left.
+[ ! -e /var/lib/os/hold ] || sed -i '/^Chose /d' /var/lib/os/hold
+/usr/libexec/os/hold "Chose $wanted_name, over $left$thrown_away" > /dev/null
+
+# Over a waiting update, one swap can throw the update away and still leave the wrong system next.
+swaps=0
+read_installed
+while [ "$next" != "$wanted" ] && [ "$swaps" -lt 2 ]; do
+  bootc rollback || break
+  swaps=$((swaps + 1))
+  read_installed
+done
+if [ "$next" != "$wanted" ]; then
+  echo "This did not work: the next restart starts $next_name. Updates are on hold."
+  exit 1
+fi
+systemctl start os-health-request.service
+echo
+echo "Done. The next restart starts $wanted_name. Restart when it suits you."
+if grep -qs -e /var/lib/os/hold "/ostree/deploy/default/deploy/${wanted#default-}/usr/lib/systemd/system/os-update.service"; then
+  echo "Updates stay on hold. When the cause is fixed in the repo: sudo /usr/libexec/os/release"
+else
+  echo "That system is too old to know about holds, and would fetch the update again. Take a photo of these lines,"
+  echo "because nothing shows them after the restart. First, stop its updates:"
+  echo "  sudo systemctl disable --now os-update.timer"
+  echo "When the cause is fixed in the repo, fetch the fix, and restart once this has ended:"
+  echo "  sudo systemctl enable os-update.timer && sudo systemctl start os-update.service"
+  echo "The hold is still there then. To end it: sudo /usr/libexec/os/release"
+fi

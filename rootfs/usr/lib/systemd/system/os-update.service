@@ -1,12 +1,16 @@
 [Unit]
 Description=Stage the newest OS image, to apply at the next reboot
 ConditionPathExists=/run/ostree-booted
+ConditionPathExists=!/var/lib/os/hold
 OnFailure=os-failed@%n.service
+OnSuccess=os-health-request.service
 
 [Service]
 Type=oneshot
-ExecCondition=/usr/bin/nm-online --quiet --timeout=30
+ExecCondition=/usr/bin/nm-online --quiet --timeout=120
 # nm-online also passes behind a captive portal or a dead uplink.
 ExecCondition=/usr/bin/sh -c 'test "$$(nmcli networking connectivity check)" = full'
 ExecStart=/usr/bin/bootc upgrade --quiet
+# Not reached by a start that was skipped or that failed, so its age says how long updates have not worked.
+ExecStartPost=/usr/bin/touch /var/lib/os/update-checked
 TimeoutStartSec=3h

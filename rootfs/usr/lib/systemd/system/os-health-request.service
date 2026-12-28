@@ -1,0 +1,12 @@
+[Unit]
+Description=Ask for a check of the host
+# Starting os-health.service directly loses the news when it is already running.
+OnFailure=os-failed@%n.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/touch /run/os-health.request
+
+[Install]
+WantedBy=bootc-status-updated.target

@@ -1,0 +1,27 @@
+#!/bin/sh
+# Looks for a newer system now, and fetches it. It starts at the next restart, which stays the owner's to make.
+set -eu
+[ "$(id -u)" = 0 ] || { echo "Start this with sudo."; exit 1; }
+hold=/var/lib/os/hold
+# systemd skips the update during a hold, and calls that a success.
+if [ -e "$hold" ]; then
+  echo "Updates are on hold, so nothing was fetched. To end the hold: sudo /usr/libexec/os/release"
+  sed 's/^/  /' "$hold"
+  exit 1
+fi
+
+echo "Looking for an update. Fetching one can take many minutes."
+systemctl start os-update.service || {
+  echo "The update failed. Its log: journalctl --boot --unit os-update.service"
+  exit 1
+}
+if [ "$(systemctl show --property Result --value os-update.service)" = exec-condition ]; then
+  echo "The laptop is not online, so it did not look for an update."
+  exit 1
+fi
+status=$(rpm-ostree status --json)
+printf '%s' "$status" | jq --raw-output '
+  .deployments[0]
+  | if .staged then "\(.version) is ready. It starts at the next restart."
+    elif .booted then "\(.version) is running, and it is the newest."
+    else "The next restart goes back to \(.version)." end'

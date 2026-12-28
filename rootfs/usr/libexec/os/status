@@ -1,0 +1,8 @@
+#!/bin/sh
+# Shows the last report on the host. A new one is made soon after each start, once a day and after a failure.
+set -eu
+report=/run/os/health.json
+[ -e "$report" ] || { echo "No check of the host has ended since the last start. The first one comes after a few minutes."; exit 1; }
+jq --raw-output '
+  "Checked \(.time | strflocaltime("%Y-%m-%d %H:%M"))",
+  (to_entries[] | select(.value | type == "array") | "\(.key): \(.value | length)", "  " + .value[])' "$report"

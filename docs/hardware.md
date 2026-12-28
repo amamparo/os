@@ -22,6 +22,12 @@ The restart matters. The check reads what SELinux denied since the laptop last s
 
 This is the device half of Phase 3's go or no-go: Nix builds in its sandbox for a user under enforcing SELinux, with no denial beyond the ones Fedora's base causes by itself ([decisions.md](decisions.md), Accepted limits). It also shows what fails on this device and in no VM. What is the same on every machine that runs the image, such as where `/opt` and `/usr/local` point and the versions of bootc, systemd and flatpak, is in the rehearsal's log.
 
+## The host report (Phase 4)
+
+The same command is the device half of Phase 4. Run it only after the laptop has restarted into an image that has `/usr/libexec/os/health`: on an older one the new checks fail because there is nothing to check. If the first such image does not start, [decisions.md](decisions.md), "Accepted limits", has the commands for the older system.
+
+It asks for a report with nothing wrong and nothing unknown to the repo. One item is expected on this laptop, and is real: its installer copied Fedora's firewall zone to `/etc/firewalld/zones/FedoraWorkstation.xml`, with an `.old` beside it, before the kickstart was told not to. That copy hides later changes to Fedora's own zone, and the way out is to delete both files once, with the owner's yes. Anything else that shows up needs its cause found first. If the cause is Fedora's own service or the owner's normal use, it becomes a line in `rootfs/usr/share/os/known-drift`.
+
 ## The workload (Phase 5)
 
 1. **Work through the checklist** below and fill in the result column.

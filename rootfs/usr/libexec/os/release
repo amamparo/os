@@ -1,0 +1,34 @@
+#!/bin/sh
+# Ends a hold, so that the system is updated again.
+set -eu
+[ "$(id -u)" = 0 ] || { echo "Start this with sudo."; exit 1; }
+hold=/var/lib/os/hold
+[ -e "$hold" ] || { echo "Updates are not on hold."; exit 0; }
+
+echo "Updates are on hold since $(date --date "@$(stat --format %Y "$hold")" +%F):"
+sed 's/^/  /' "$hold"
+# After a rollback the reason names the system that was left. An update would bring that one back for as long
+# as it is the newest.
+if left=$(grep -o -e 'sha256:[0-9a-f]*' "$hold"); then
+  warning=
+  if ! newest=$(timeout 60 skopeo inspect --format '{{.Digest}}' docker://ghcr.io/amamparo/os:stable); then
+    warning="GitHub could not be asked which system is the newest. It may still be the one you went back from."
+  elif printf '%s\n' "$left" | grep -qxF -e "$newest"; then
+    warning="The newest system is still the one you went back from, so the next update brings it back. Fix that in the repo first."
+  else
+    echo "There is a newer system than the one you went back from. One is built every day, so that alone does not mean"
+    echo "that the fault is gone. If it was not fixed in the repo, it comes back."
+  fi
+  if [ -n "$warning" ]; then
+    echo "$warning"
+    printf 'To end the hold all the same, type yes: '
+    read -r answer || answer=
+    [ "$answer" = yes ] || { echo "Nothing has changed. Updates stay on hold."; exit 1; }
+  fi
+fi
+
+rm "$hold"
+# The last look for an update is as old as the hold, and would soon count as a failure.
+systemctl start --no-block os-update.service
+systemctl start os-health-request.service
+echo "The hold is over. The laptop is looking for an update now."

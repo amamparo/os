@@ -1,0 +1,11 @@
+[Unit]
+Description=Check the host soon after each start and once a day
+
+[Timer]
+# Counted from after the disk passphrase, unlike OnBootSec=.
+OnStartupSec=2min
+OnCalendar=daily
+Unit=os-health-request.service
+
+[Install]
+WantedBy=timers.target

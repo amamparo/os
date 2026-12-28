@@ -13,20 +13,24 @@ unparsable() {
 
 restarts_itself() {
   [ -d rootfs ] || return 0
-  grep -rnE -e '--apply|--reboot|systemctl +(reboot|soft-reboot|kexec)|Action=(reboot|soft-reboot|kexec)' rootfs |
+  find rootfs -type f -exec grep -nHE \
+    -e '--apply|--reboot|systemctl +(reboot|soft-reboot|kexec)|Action=(reboot|soft-reboot|kexec)' {} + |
     sed 's/^/restarts-itself: /'
+  [ -d rootfs/usr/libexec ] || return 0
+  # Only where a command can stand, because a message may speak of a reboot.
+  grep -rnE -e '(^|[;&|{(]|then|do|else|exec|sudo)[[:space:]]*(/usr/s?bin/)?(reboot|shutdown|poweroff|halt|kexec)([[:space:];]|$)' \
+    -e '--soft-reboot' rootfs/usr/libexec | sed 's/^/restarts-itself: /'
 }
 
 silent_failure() {
   for dir in rootfs/usr/lib/systemd/system rootfs/usr/lib/systemd/user; do
     [ -d "$dir" ] || continue
-    handlers=$(cat "$dir"/*.service 2> /dev/null |
-      sed -n 's/^OnFailure=//p' | tr ' ' '\n' | sed 's/@[^.]*\./@./' | sort -u)
+    handlers=$(find "$dir" -type f -exec sed -n 's/^OnFailure=//p' {} + | tr ' ' '\n' | sed 's/@[^.]*\./@./' | sort -u)
     for handler in $handlers; do
       [ -e "$dir/$handler" ] ||
         echo "silent-failure: OnFailure= names $handler, which is not in $dir"
     done
-    for unit in "$dir"/*.service; do
+    for unit in "$dir"/*.service "$dir"/*.mount "$dir"/*.path "$dir"/*.service.d/*.conf; do
       [ -e "$unit" ] || continue
       grep -q '^OnFailure=.' "$unit" && continue
       printf '%s\n' "$handlers" | grep -qxF -e "${unit##*/}" && continue

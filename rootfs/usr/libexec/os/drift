@@ -1,0 +1,74 @@
+#!/bin/sh
+# Prints one line for each thing on the host that this repo does not know about. /usr/share/os/known-drift lists
+# what every laptop shows. Exits 1 if anything could not be read, and says what on standard error.
+set -u
+export LC_ALL=C
+status=0
+
+unreadable() {
+  echo "could not be read: $1" >&2
+  status=1
+}
+
+# ostree prints a letter, spaces and a path under /etc. Units that were enabled or masked by hand are links there.
+etc() {
+  changes=$(ostree admin config-diff) || return
+  printf '%s\n' "$changes" | sed -n \
+    -e 's|^A  *|added /etc/|p' -e 's|^M  *|changed /etc/|p' -e 's|^D  *|removed /etc/|p'
+}
+
+# The running system, and the one that the next restart starts if that is another.
+systems() {
+  installed=$(rpm-ostree status --json) || return
+  printf '%s' "$installed" | jq --raw-output '
+    (.deployments | map(select(.booted))[0] // error("no system is running")) as $booted
+    | (([$booted, .deployments[0]] | unique_by(.id))[]
+      | (select(."container-image-reference" != "ostree-image-signed:docker://ghcr.io/amamparo/os:stable")
+          | "\(.version // .id) comes from \(."container-image-reference" // "no image")"),
+        (select(.unlocked != "none") | "\(.version // .id) has its system files unlocked: \(.unlocked)"),
+        (select(."regenerate-initramfs") | "\(.version // .id) builds its own initramfs, which stops updates"),
+        ([."requested-packages", ."requested-local-packages", ."requested-local-fileoverride-packages",
+          ."requested-base-removals", ."requested-base-local-replacements", ."requested-base-remote-replacements",
+          .packages, ."base-removals", ."base-local-replacements", ."base-remote-replacements"]
+          | map(select(length > 0) | tojson) | unique[] | "a package was layered, replaced or removed: \(.)"))'
+}
+
+# The installer writes this file, so it always differs from the image, whatever else is in it.
+mounts() {
+  [ ! -e /etc/fstab ] || sed -nE 's/^[[:space:]]*[^#[:space:]]+[[:space:]]+([^[:space:]]+).*/mount \1/p' /etc/fstab
+}
+
+# What names a disk or a system differs from machine to machine and from system to system.
+kernel_arguments() {
+  arguments=$(cat /proc/cmdline) || return
+  printf '%s\n' "$arguments" | tr -s ' ' '\n' |
+    grep -vE '^(|BOOT_IMAGE=.*|initrd=.*|ostree=.*|root=.*|rd\.luks\.uuid=.*)$' | sed 's/^/kernel argument /'
+}
+
+# Outside the image: programs, a trust policy of root's own, and Flatpaks for the whole system.
+files() {
+  for place in /var/usrlocal /var/opt /var/roothome/.config/containers; do
+    [ ! -e "$place" ] || find "$place" ! -type d -printf 'file %p\n' || return
+  done
+  for kind in app runtime; do
+    [ ! -e "/var/lib/flatpak/$kind" ] ||
+      find "/var/lib/flatpak/$kind" -mindepth 1 -maxdepth 1 -printf "system Flatpak $kind %f\n" || return
+  done
+}
+
+items=$(mktemp)
+trap 'rm -f "$items"' EXIT
+etc >> "$items" || unreadable "what differs in /etc"
+systems >> "$items" || unreadable "the installed systems"
+mounts >> "$items" || unreadable "the mounts in /etc/fstab"
+kernel_arguments >> "$items" || unreadable "the kernel's arguments"
+files >> "$items" || unreadable "the places outside the image"
+
+# An empty list of patterns would hide everything.
+if known=$(grep -vE -e '^(#|$)' /usr/share/os/known-drift); then
+  grep -vxE -e "$known" "$items" | sort -u
+else
+  unreadable "the list of known drift"
+  sort -u "$items"
+fi
+exit "$status"

@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the host whenever a request for it exists
+ConditionPathExists=/run/ostree-booted
+OnFailure=os-failed@%n.service
+
+[Path]
+PathExists=/run/os-health.request
+
+[Install]
+WantedBy=paths.target

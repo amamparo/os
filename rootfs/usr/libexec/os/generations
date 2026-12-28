@@ -1,0 +1,16 @@
+#!/bin/sh
+# Lists the systems that can be started or gone back to: the ones on the disk, then the newest published ones.
+set -eu
+status=$(rpm-ostree status --json)
+printf '%s' "$status" | jq --raw-output '
+  .deployments | to_entries[] | .key as $place | .value
+  | [.version, "built on \(.timestamp | strftime("%Y-%m-%d"))",
+     (if .booted then "running now" else empty end),
+     (if $place == 0 then "starts at the next restart" else empty end),
+     (if .pinned then "pinned" else empty end)] | "  " + join(", ")' | {
+  echo "On this laptop, in the order of the boot menu:"
+  cat
+}
+echo "Published, newest first:"
+skopeo list-tags docker://ghcr.io/amamparo/os |
+  jq --raw-output '[.Tags[] | select(test("^[0-9]{8}[.][0-9]"))] | sort_by(split("-")[0] | split(".") | map(tonumber)) | reverse | .[:10][] | "  " + .'

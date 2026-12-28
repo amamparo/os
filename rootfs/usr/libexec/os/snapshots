@@ -1,0 +1,17 @@
+#!/bin/sh
+# Makes the subvolume that snapper keeps the snapshots of /var/home in, and the first snapshot.
+set -eu
+directory=/var/home/.snapshots
+
+new=no
+if [ ! -e "$directory" ]; then
+  btrfs subvolume create "$directory"
+  new=yes
+fi
+chown root:root "$directory"
+# With the files that a snapshot holds keeping their owners and modes, this alone keeps other accounts out.
+chmod 0750 "$directory"
+# The kernel gives a new subvolume no SELinux label, and snapper may not write to an unlabelled directory.
+# Not recursive: the files in a snapshot keep the labels they had.
+restorecon "$directory"
+[ "$new" = no ] || snapper --config home create --cleanup-algorithm timeline --description first

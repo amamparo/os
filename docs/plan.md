@@ -12,7 +12,7 @@ Updated when a session ends. One phase per session.
 | 1. Device trial on stock Silverblue | Skipped by the owner on 2026-12-26, who accepts the risk ([decisions.md](decisions.md)). The recorded facts move to Phase 3, which now installs the image in one shot instead of switching from a stock install |
 | 2. Repo, local check, keys | Done 2026-12-26: docs, public GitHub repo, `just check` with its fixtures, hooks, minimal locked flake, `just keys` with its rehearsal and runbook, the `main` ruleset, the `signing` environment, and the keys and secrets the owner made with `just keys` |
 | 3. Minimal image, pipeline, laptop installed | Done 2026-12-28, and the go/no-go is a go. Steps 1 and 2 done 2026-12-26. Step 3: the third run was green ([run](https://github.com/amamparo/os/actions/runs/52023784116)): the VM half of the go/no-go passed (Nix under enforcing SELinux, no denial beyond Fedora's own), both fixtures were refused, the image was signed and read back under its own policy, `stable` moved, and the package is public. Two earlier runs failed, opened the issue and left nothing published, and the owner confirmed the issue's email arrived. A deliberately failing commit ([run](https://github.com/amamparo/os/actions/runs/52030020713)) published nothing, left `stable` on the same digest and opened the issue. The first daily run was green on 2026-12-27 ([run](https://github.com/amamparo/os/actions/runs/52098169643)): GitHub started it about seven hours after its 04:00 UTC slot, and it committed the new base and passed. Steps 4 to 6 became a one-shot install from a USB stick on 2026-12-26. Step 4 done 2026-12-27: the installer's rehearsal was green on its second run ([run](https://github.com/amamparo/os/actions/runs/52049135745)). With Secure Boot on, it installed `stable` onto an encrypted disk, booted it with no failed unit, found the three subvolumes, saw the installed system follow the signed image and refuse both fixtures under `/usr/share` alone, found GNOME's first-boot setup waiting, and saw the installer itself refuse both fixtures. The first run failed on a `/` line the installer writes into `/etc/fstab` and on a leftover ostree remote; the kickstart now removes both. Written and rehearsed on the Mac: `just stick`. Added 2026-12-27, since the owner has no network cable: the installer's Wi-Fi step (`installer/network.sh`), which the `network` check rehearses with stand-ins. Its rehearsal on GitHub was green on its first run ([run](https://github.com/amamparo/os/actions/runs/52134210277)): the installer joined the simulated network after one wrong password and installed `stable` over it, the installed system held neither password and no Wi-Fi profile, and a VM with no network asked for Wi-Fi and left its disk as it was. Step 5 done 2026-12-27. `just stick` wrote the installer to the owner's stick, once it had learned to take a USB disk bigger than 130 GB after its size is typed: the stick is 1 TB, and the script had skipped it without a word. On the laptop, Secure Boot was off in the firmware and the owner turned it on. The installer then started from the stick, joined the owner's Wi-Fi through the laptop's own card, installed `stable` and turned the laptop off. The first start took the passphrase and reached the desktop through GNOME's first-boot setup. Step 6 done 2026-12-28: the check in [hardware.md](hardware.md), which the installer's rehearsal had passed first ([run](https://github.com/amamparo/os/actions/runs/52147623868)), passed on the laptop after a restart. The device half of the go/no-go holds: Nix builds in its sandbox under enforcing SELinux, the laptop follows the signed image and refuses both fixtures. The owner accepted the SELinux limit in [decisions.md](decisions.md) the same day: go |
-| 4. Health, drift, snapshots, holds | Not started |
+| 4. Health, drift, snapshots, holds | Built 2026-12-28, not yet published. The scripts, units and recipes are in the repo with their tests: `just check` runs them against stand-ins, and an arm64 build of the image passed `tests/vm.sh` in a VM on the Mac under enforcing SELinux, where a rollback also went through a real restart. Still open, in this order: a green pipeline run; a green rehearsal of the installer with the new image; the check in [hardware.md](hardware.md) on the laptop |
 | 5. User layer and workload | Not started |
 | 6. Proofs | Not started |
 | 6a. Automatic release upgrades | Not started. Decided by the owner on 2026-12-27 |
@@ -76,6 +76,7 @@ Every decision, who made it, and the limits accepted with it: [decisions.md](dec
 TODO.md  AGENTS.md  CLAUDE.md(imports both)  README.md  justfile  keys.sh  stick.sh
 Containerfile  base.lock  HOLD(only while frozen)
 rootfs/usr/...        host files, read-only under /usr (units, scripts, trust policy, tmpfiles)
+rootfs/etc/...        the few settings that are read from /etc only (snapper, the default target)
 installer/            the kickstart, and the script that puts it into Fedora's installer
 flake.nix flake.lock  Home Manager entry; copied into the image at /usr/share/os
 home/*.nix            packages, shell, dconf, flatpaks, secrets, backup, drift allowlist
@@ -94,9 +95,11 @@ docs/                 plan.md, decisions.md, hardware.md, research-2026-12.md, p
 - **Nix:** the image contains the `/nix` directory, a `nix.mount` unit binding `/var/nix` onto it, tmpfiles for the store directories, and `nix-daemon.service` enabled (the socket unit is the one SELinux denies). No SELinux module unless a test shows denials. Nothing from the store is ever installed as a system unit.
 - **Trust:** `policy.json` (default `reject`; `ghcr.io/amamparo` requires our sigstore key with `signedIdentity: matchRepository`), a `registries.d` entry with `use-sigstore-attachments: true`, and the public key, all under `/usr/share`. No copies in `/etc`, so a key rotation always arrives with an image.
 - **Updates:** our own `os-update.service` (`bootc upgrade --quiet`, stage only) and timer. A build assertion fails the image if any enabled unit contains `--apply` or the stock bootc timer is enabled. `fwupd-refresh.timer` is enabled for firmware metadata.
-- **Health:** one root unit, `os-health` (daily, at boot, on `bootc-status-updated.target`, and when a repo-owned unit fails), writes `/run/os/health.json`: failed units, finalization failures, staged update, age of the image and of its pinned inputs, days to Fedora's `SUPPORT_END`, host drift, pending firmware, bootloader state, snapshot layout, holds, new SELinux denials, and the machine facts (SELinux enforcing, Secure Boot on, root encrypted, home on its own subvolume). Root units only write this file, so no username is baked into the image.
-- **Snapshots:** a root-owned snapper timeline on the home subvolume, hourly. A first-boot unit creates `.snapshots`.
-- **Hold:** `/var/lib/os/hold` (with a reason) stops both `os-update` and `os-home`. It lives in `/var`, so it survives a rollback, and the report nags daily while it exists.
+- **Health:** one root unit, `os-health` (soon after each start, daily, on `bootc-status-updated.target`, after each update, and when a repo-owned unit fails), writes `/run/os/health.json` with three lists. *Failures:* a failed or missing unit, a failed finalization, a laptop that has not managed to look for an update for 5 days, no newly published image for 5 days, an update that waits while the running system is over 7 days old, a Fedora base more than 10 days older than the build, less than 30 days to Fedora's `SUPPORT_END`, a stuck bootloader update, SELinux not enforcing, Secure Boot off, no disk encryption, no snapshot for a day, a disk that is 90% full, and anything that could not be read. *Drift:* the host part of the drift report below. *Notices:* what is worth knowing and nothing is wrong: an update that is ready, a hold, waiting firmware, a pinned system, a new kind of SELinux denial, a subvolume the snapshots leave out. Root units only write this file, so no username is baked into the image. Everybody asks for a check through a flag file, `/run/os-health.request`, because starting a unit that is already running loses the news.
+- **Reading the systems:** through `rpm-ostree status`, not `bootc status`, which waits for a running update and logs an SELinux denial on every call from a script ([research](research-2026-12.md)).
+- **Snapshots:** a root-owned snapper timeline on the home subvolume, hourly. `os-snapshots`, at every start, creates `.snapshots` if it is missing and sets its owner, mode and label.
+- **Hold:** `/var/lib/os/hold` (with a reason) stops both `os-update` and `os-home`. It lives in `/var`, so it survives a rollback, and the report names it for as long as it exists. Setting it also stops an update that is being fetched, and ending it looks for an update at once. A system built before Phase 4 ignores it, and `os-rollback` says so when it goes back to one. During a hold the two alarms about looking for and publishing updates are quiet. An update that was fetched before it still counts as waiting for a restart.
+- **Scripts:** all of this is in `/usr/libexec/os/` in the image, so it works from a console with no clone and no `just`. The `just` recipes only call it, and `/usr/libexec/os/status` shows the report.
 - Units that need the network skip when offline (`ExecCondition`), so being offline is not a failure. Units that only make sense on a deployed host are conditioned on it.
 
 ### Layer 2: user environment
@@ -119,7 +122,7 @@ Triggers: push to `main`, daily 04:00 UTC, manual dispatch (with a `bump` and a 
 1. **Bump (the daily run, or a manual run with `bump`; skipped while `HOLD` is committed; also whenever `base.lock` is missing or names another Fedora release than the Containerfile):** copy the current Fedora base into `ghcr.io/amamparo/os:base-<version>`, write `base.lock`, run `nix flake update`, commit locally. Fail if the upstream base or the locked nixpkgs is more than 10 days old, so a release that stopped receiving updates cannot hide behind fresh build dates.
 2. `just check`, then `nix flake check` (builds the Home Manager activation package).
 3. `podman build`, including lint and the image assertions.
-4. **VM test** on a deployed, labelled root: a disk-installed VM from `bcvk libvirt run`, running `tests/vm.sh`. Assert in this order: SELinux enforcing; read-only root; no unexpected failed units; `/nix` mounted and the daemon answering; user `aaron` created and exactly the `os-home` command run against the real config (Flatpak install and backup timer masked; the only failed unit allowed is the keyless sops unit); no SELinux denial other than the ones Fedora's base causes by itself, which `tests/vm.sh` names.
+4. **VM test** on a deployed, labelled root: a disk-installed VM from `bcvk libvirt run`, running `tests/vm.sh`. Assert in this order: SELinux enforcing; read-only root; no unexpected failed units; `/nix` mounted and the daemon answering; user `aaron` created and exactly the `os-home` command run against the real config (Flatpak install and backup timer masked; the only failed unit allowed is the keyless sops unit); no SELinux denial other than the ones Fedora's base causes by itself, which `rootfs/usr/share/os/known-denials` lists.
 5. Push the bump commit (fast-forward only; a bot push starts no second run).
 6. Before anything is signed, a container of the image itself must refuse the two fixture tags (`test-unsigned`, `test-foreign-key`), each for its own reason, reading them without signing in as the laptop does: its own `policy.json`, registries.d entry, key and skopeo decide. Then sign and push with `podman push --sign-by-sigstore-private-key` to a unique tag `YYYYMMDD.<run>-<sha7>`, never overwritten, labelled with git revision and base digest, and read that image back the same way. Only then move `stable` with `skopeo copy --preserve-digests`: always on a push or the daily run, on a manual run only with `promote`.
 7. On failure (a run that ran out of time included), or while `HOLD` exists: open or update a GitHub issue, which emails you. A run that moves `stable` closes it.
@@ -157,7 +160,7 @@ The last row was to be the one update that is not automatic, as on NixOS, where 
 3. `os-update` checks every 6 hours and stages the new image.
 4. Your next reboot applies it.
 
-Worst case from a Fedora update to "staged on the laptop" is about two days. The report escalates when a staged image has waited more than 7 days for a reboot. For something urgent: start the workflow by hand, then `just update` (stages now) and reboot. If the daily run goes red, updates stop arriving: the GitHub issue tells you at once and the laptop's image-age alarm fires after 5 days.
+Worst case from a Fedora update to "staged on the laptop" is about two days. The report escalates when an update is waiting and the running system is more than 7 days old. It counts the age of the running system, because each day's image takes the place of the one that waited. For something urgent: start the workflow by hand, then `just update` (stages now) and reboot. If the daily run goes red, updates stop arriving: the GitHub issue tells you at once and the laptop's image-age alarm fires after 5 days.
 
 ### Day to day: changing the machine means changing the repo
 
@@ -180,15 +183,15 @@ After `just home-try` the report shows the user layer as "ahead of the image" un
 
 | What | Immediate | Durable | Limit |
 |---|---|---|---|
-| OS, boots but broken | `just os-rollback`: sets the hold, `bootc rollback`, you reboot | by cause, below | previous deployment |
-| OS, does not boot | pick the previous entry in the GRUB menu, then `just os-rollback` | by cause, below | previous deployment |
+| OS, boots but broken | `just os-rollback`: asks which of the two installed systems should start, sets the hold, `bootc rollback`, you reboot | by cause, below | previous deployment |
+| OS, does not boot | pick the previous entry in the GRUB menu, then `just os-rollback` and choose the running system: until then the broken one is still the next to start | by cause, below | previous deployment |
 | OS, further back | `bootc switch --enforce-container-sigpolicy …:<tag>`, later back to `stable` | by cause, below | any tag ever published |
 | Tools, dotfiles, settings | `just home-rollback`: sets the hold, `home-manager switch --rollback` | by cause, below | generations expire after 90 days |
 | App version | `flatpak update --user --commit=…` plus `flatpak mask` | pin `commit=` in the repo | best effort: Flathub prunes |
-| App settings and state | `just restore-app <id> <snapshot>`: moves the live directory aside, reflink-copies from the snapshot | restic restore into a side directory | snapshot and restic retention |
+| App settings and state | `just restore-app <id> <snapshot>`: reflink-copies from the snapshot, then moves the live directory aside to `~/.var/app-before-restore` and never deletes it | restic restore into a side directory | snapshot and restic retention |
 | Firmware, bootloader | none | none | accepted |
 
-Durable, by cause, then `just release` clears the hold:
+Durable, by cause, then `just release` clears the hold. It warns while the newest published image is still the one you went back from, and it reminds you that a newer one is not by itself a fixed one:
 
 - **Your own commit:** `git revert`; CI publishes the fix.
 - **A bump (base or nixpkgs):** revert the bump commit and commit `HOLD`, so the next daily run does not bump again; remove `HOLD` when upstream is fixed. The issue nags while it exists.
@@ -198,9 +201,9 @@ After an OS rollback `/etc` reverts to that deployment's copy and `/var` (home, 
 
 ### Drift report
 
-- **Host:** `ostree admin config-diff` minus a committed allowlist (this also catches enabled or masked units); layered or overridden packages; `usr-overlay`; tracked image reference other than `stable`; changed kernel arguments; anything in `/var/usrlocal` or `/var/opt`; system-scope Flatpaks; a `policy.json` in `/etc` or root's home; pins and holds.
+- **Host:** `ostree admin config-diff` minus a committed allowlist (this also catches enabled or masked units); layered or overridden packages; `usr-overlay`; tracked image reference other than `stable`; an initramfs built on the laptop; changed kernel arguments; mounts added to `/etc/fstab`; anything in `/var/usrlocal` or `/var/opt`; system-scope Flatpaks; a `policy.json` in `/etc` or root's home. A hold and a pinned system are notices.
 - **User:** `nix profile` entries beyond Home Manager; undeclared Flatpaks, remotes, overrides and masks; declared dconf keys whose value differs, and undeclared keys under the GNOME desktop, shell and mutter paths; user-installed GNOME extensions; executables in `~/.local/bin`; autostart entries; user units not from the image or Home Manager; `mise` and `uv` global tools against the declared list; toolbox and Podman containers (listed).
-- One allowlist file in the repo, tuned in Phases 4 to 6.
+- One allowlist file in the repo for each part, tuned in Phases 4 to 6. The host's is `rootfs/usr/share/os/known-drift`.
 
 ### Backup and restore (Google Drive)
 
@@ -319,11 +322,11 @@ Each proof goes into `docs/proofs.md` as a short redacted excerpt with its date 
 | bootc honours `policy.json` and `registries.d` under `/usr/share` | Proven in 3, in the rehearsal: the installed system has no `/etc` copy, accepts `stable` and refuses both fixtures. Seen again on the device in step 6 | Keep `/etc` copies and add them to the drift check |
 | Removing `gnome-software-rpm-ostree` has no side effect | 3 | Keep it and rely on `download-updates=false` |
 | A staged update applies on an ordinary reboot (upstream says this may change) | 3 onward, formally in 6 | Report "staged but not booted"; add a shutdown-time apply |
-| snapper works on the home subvolume under SELinux | 4 | A root timer with plain `btrfs subvolume snapshot -r` |
+| snapper works on the home subvolume under SELinux | 4, in the pipeline's VM, the installer's rehearsal and on the device | A root timer with plain `btrfs subvolume snapshot -r` |
 | Home Manager activation fits in the CI VM | 5 | The runner-built activation package is the gate; the VM proves the daemon and a small build |
 | Host fonts and declared config are visible inside Flatpak sandboxes | 5 | Per-app override |
 | cache.nixos.org covers the declared tools | 5, by CI timing | Replace the package that builds locally |
-| `rpm-ostree db diff` works between container deployments | 6 | Ship an RPM list file in the image |
+| `rpm-ostree db diff` works between container deployments | Settled in 4 on a simulated host: it works. Seen on the device in 6 | Ship an RPM list file in the image |
 | Healthchecks' free plan sends email alerts | 0 | Another channel or the paid plan |
 | The scheduled workflow stays enabled through bot commits | Over time | The laptop's image-age alarm; re-enable by hand |
 

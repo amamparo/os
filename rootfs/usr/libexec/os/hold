@@ -1,0 +1,15 @@
+#!/bin/sh
+# Stops the updates of the system until /usr/libexec/os/release. Usage: hold <reason>
+set -eu
+[ "$(id -u)" = 0 ] || { echo "Start this with sudo."; exit 1; }
+[ -n "${*}" ] || { echo "Say why: hold <reason>. The reason is shown for as long as the hold lasts."; exit 2; }
+
+printf '%s\n' "$*" >> /var/lib/os/hold
+# An update that is being fetched is past the test for a hold, and would be the next to start after all.
+if [ "$(systemctl is-active os-update.service)" = activating ]; then
+  systemctl stop os-update.service
+  systemctl reset-failed os-update.service
+fi
+systemctl start os-health-request.service
+echo "Updates are on hold: $*"
+echo "An update that was already fetched still starts at the next restart."

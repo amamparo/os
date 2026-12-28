@@ -1,0 +1,226 @@
+#!/bin/sh
+# Writes the state of the host to /run/os/health.json, in three lists: what is wrong (failures), what the repo
+# does not know about (drift), and what is only worth knowing (notices). It changes nothing.
+# A fact that cannot be read is a failure, so that silence always means health.
+set -u
+export LC_ALL=C
+
+day=86400
+now=$(date +%s)
+found=$(mktemp)
+trap 'rm -f "$found"' EXIT
+
+failure() { printf 'failures\t%s\n' "$*" >> "$found"; }
+drift() { printf 'drift\t%s\n' "$*" >> "$found"; }
+notice() { printf 'notices\t%s\n' "$*" >> "$found"; }
+
+# days_since <seconds since 1970>
+days_since() { echo $(((now - $1) / day)); }
+
+units() {
+  if failed=$(systemctl list-units --failed --output=json) && [ -n "$failed" ] && failed=$(printf '%s' "$failed" | jq --raw-output '.[].unit'); then
+    for unit in $failed; do
+      failure "$unit has failed. Its log: journalctl --boot --unit $unit"
+    done
+  else
+    failure "The list of failed units could not be read"
+  fi
+  # A unit whose dependency failed, or that was never started, is in no list of failed units.
+  for unit in nix-daemon.service os-update.timer os-health.path os-health.timer bootc-status-updated.path \
+    fwupd-refresh.timer snapper-timeline.timer snapper-cleanup.timer; do
+    state=$(systemctl is-active "$unit")
+    case $state in
+      active | activating | failed) ;;
+      *) failure "$unit is not running. It is ${state:-in an unknown state}" ;;
+    esac
+  done
+}
+
+# rpm-ostree, and not bootc: bootc status waits for as long as an update is being fetched, and its probe for a
+# right that a service's script lacks is an SELinux denial on every run.
+systems() {
+  printf '%s' "$status" | jq --raw-output '
+    (.deployments | map(select(.booted))[0] // error("no system is running")) as $booted
+    | .deployments[0] as $next
+    | [$booted.version // $booted.id, $booted.timestamp, $next.version // $next.id, $next.staged,
+       $next."container-image-reference-digest" != $booted."container-image-reference-digest",
+       (.deployments | map(.timestamp) | max)]
+    | join(" ")'
+}
+
+updates() {
+  if ! status=$(timeout 60 rpm-ostree status --json) || ! facts=$(systems) || [ -z "$facts" ]; then
+    failure "The installed systems could not be read"
+    return
+  fi
+  read -r booted booted_built next next_staged next_is_new newest_built << END
+$facts
+END
+
+  for pinned in $(printf '%s' "$status" | jq --raw-output '.deployments[] | select(.pinned) | .version // .id'); do
+    notice "$pinned is pinned, so it stays installed until it is unpinned"
+  done
+
+  hold=/var/lib/os/hold
+  if [ -e "$hold" ]; then
+    notice "Updates are on hold since $(date --date "@$(stat --format %Y "$hold")" +%F): $(paste --serial --delimiters ' ' "$hold")"
+  elif ! checked=$(stat --format %Y /var/lib/os/update-checked); then
+    failure "The date of the last look for an update could not be read"
+  elif [ "$(days_since "$checked")" -gt 5 ] && [ "$(systemctl is-active os-update.service)" = activating ]; then
+    # The first start after a holiday, or the end of a long hold. Another report follows when the update ends.
+    notice "The laptop is looking for an update now. It last managed to $(days_since "$checked") days ago"
+  elif [ "$(days_since "$checked")" -gt 5 ]; then
+    failure "The laptop has not managed to look for an update for $(days_since "$checked") days"
+  elif [ "$(days_since "$newest_built")" -gt 5 ]; then
+    failure "No new system has been published for $(days_since "$newest_built") days"
+  fi
+
+  if [ "$next_is_new" = false ]; then
+    :
+  elif [ "$next_staged" = false ]; then
+    notice "The next restart goes to $next, from $booted"
+  elif [ "$(days_since "$booted_built")" -gt 7 ]; then
+    failure "This system is $(days_since "$booted_built") days old, and $next is waiting for a restart"
+  else
+    notice "$next is ready. It starts at the next restart"
+  fi
+
+  # shellcheck source=/dev/null
+  release=$(. /usr/lib/os-release && echo "$OSTREE_VERSION $SUPPORT_END")
+  case $release in
+    [0-9]*.[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].*' '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) ;;
+    *)
+      failure "The age of the Fedora base and the end of its support could not be read"
+      return
+      ;;
+  esac
+  base=${release#*.}
+  base=$(date --utc --date "${base%%.*}" +%s)
+  ends=${release#* }
+  # Compared with the build and not with today: a laptop that has missed its updates is told so above.
+  age=$(((booted_built - base) / day))
+  [ "$age" -le 10 ] || failure "This system was built from a Fedora base that was $age days old"
+  [ $(($(date --utc --date "$ends" +%s) - now)) -gt $((30 * day)) ] ||
+    failure "Fedora stops updating this release on $ends. docs/runbooks/release-upgrade.md has the way on"
+}
+
+machine() {
+  [ "$(getenforce)" = Enforcing ] || failure "SELinux is not enforcing"
+  # The whole output counts: with validation turned off in the shim, a second line says so.
+  [ "$(timeout 30 mokutil --sb-state)" = "SecureBoot enabled" ] || failure "Secure Boot is not on"
+  lsblk --json --inverse --output NAME,TYPE "$(findmnt --noheadings --nofsroot --output SOURCE /sysroot)" |
+    jq --exit-status 'any(.. | objects | .type?; . == "crypt")' > /dev/null || failure "The disk is not encrypted"
+}
+
+# bootloader-update.service applies these at every start, so what is left after it is stuck. It takes over a part
+# it did not install only if the machine starts with it: on a UEFI laptop the one for BIOS is offered for ever.
+bootloader() {
+  if status=$(timeout 60 bootupctl status --json) && [ -n "$status" ] && stuck=$(printf '%s' "$status" | jq --raw-output '
+    ."boot-method" as $method
+    | (.components | to_entries[] | select(.value.updatable == "upgradable" or .value.interrupted != null) | .key),
+      (.adoptable | keys[] | select(. == $method))'); then
+    for part in $stuck; do
+      failure "The bootloader ($part) has an update that was not applied. Its log: journalctl --boot --unit bootloader-update.service"
+    done
+  else
+    failure "The state of the bootloader could not be read"
+  fi
+}
+
+firmware() {
+  if waiting=$(timeout 200 fwupdmgr get-updates --json) && [ -n "$waiting" ] && waiting=$(printf '%s' "$waiting" | jq --raw-output '
+    .Devices[] | select(.Releases | length > 0) | "\(.Name) \(.Version) to \(.Releases[0].Version)"'); then
+    [ -z "$waiting" ] || printf '%s\n' "$waiting" | while IFS= read -r device; do
+      notice "Firmware is waiting: $device. To install it: fwupdmgr update"
+    done
+  else
+    failure "The waiting firmware updates could not be read"
+  fi
+}
+
+snapshots() {
+  if [ "$(stat --file-system --format %T /var/home) $(stat --format %i /var/home)" != "btrfs 256" ]; then
+    failure "/var/home is not a btrfs subvolume of its own, so it has no snapshots"
+    return
+  fi
+  # snapper exits 0 with an empty list when its directory is broken, so only a recent snapshot proves anything.
+  newest=$(timeout 60 snapper --jsonout --utc --config home list --columns date,cleanup |
+    jq '[.home[] | select(.cleanup == "timeline") | .date | strptime("%Y-%m-%d %H:%M:%S") | mktime] | max // empty')
+  if [ -z "$newest" ]; then
+    failure "There is no snapshot of /var/home"
+  elif [ "$(days_since "$newest")" -ge 1 ]; then
+    failure "The newest snapshot of /var/home is from $(date --date "@$newest" +%F)"
+  fi
+
+  if nested=$(btrfs subvolume list -o /var/home); then
+    printf '%s\n' "$nested" | sed -n 's/.* path //p' | grep -vE '(^|/)\.snapshots$' | while IFS= read -r path; do
+      notice "$path is a btrfs subvolume of its own, so the snapshots of /var/home leave it out"
+    done
+  else
+    failure "The subvolumes of /var/home could not be read"
+  fi
+}
+
+# snapper deletes no snapshot to make room, and a snapshot keeps what the owner has deleted.
+space() {
+  used=$(df --output=pcent /var/home | tr -dc '0-9')
+  if [ -z "$used" ]; then
+    failure "The free space on the disk could not be read"
+  elif [ "$used" -ge 90 ]; then
+    failure "The disk is $used% full"
+  fi
+}
+
+# Each kind of denial is told once, however often it happened.
+denials() {
+  errors=$(mktemp)
+  code=0
+  audited=$(timeout 60 ausearch --input-logs --message avc,user_avc,selinux_err --start boot --raw 2> "$errors") || code=$?
+  records=$({
+    printf '%s\n' "$audited"
+    journalctl --boot --dmesg --no-pager --grep 'avc: +denied' 2> /dev/null
+  } | grep -E 'denied|type=SELINUX_ERR')
+  # ausearch exits 1 both when it finds nothing and when it cannot open the log. Only then does it say something.
+  if [ "$code" -gt 1 ] || { [ "$code" = 1 ] && [ -s "$errors" ]; } || ! known=$(grep -vE -e '^(#|$)' /usr/share/os/known-denials); then
+    failure "What SELinux denied could not be read"
+  elif [ -n "$records" ]; then
+    printf '%s\n' "$records" | grep -vE -e "$known" | sed -E \
+      -e 's/.*denied +\{ ([^}]*) \}.* scontext=[^:]+:[^:]+:([^: ]+).* tcontext=[^:]+:[^:]+:([^: ]+).* tclass=([a-z0-9_]+).*/SELinux denied \2: \1 on \4 \3/' \
+      -e 's/^type=([A-Z_]+) msg=audit\([^)]*\): /\1: /' | sort -u | while IFS= read -r kind; do
+      notice "$kind"
+    done
+  fi
+  rm -f "$errors"
+}
+
+unknown_to_the_repo() {
+  items=$(mktemp)
+  timeout 120 /usr/libexec/os/drift > "$items" || failure "Not everything the repo should know about could be read. To see why: sudo /usr/libexec/os/drift"
+  while IFS= read -r item; do
+    drift "$item"
+  done < "$items"
+  rm -f "$items"
+}
+
+# The new report replaces the old one in one step, because others read and watch it.
+write() {
+  report=$(mktemp /run/os/.health.XXXXXX) &&
+    jq --raw-input --null-input --argjson now "$now" '
+      reduce (inputs | split("\t")) as [$list, $text]
+        ({time: $now, failures: [], drift: [], notices: []}; .[$list] += [$text])' "$found" > "$report" &&
+    chmod 644 "$report" && mv "$report" /run/os/health.json
+}
+
+units
+updates
+machine
+bootloader
+firmware
+snapshots
+space
+denials
+unknown_to_the_repo
+
+# Until something shows the report to the owner, the journal is where a failure is told.
+sed -n 's/^failures\t/<3>/p' "$found"
+write

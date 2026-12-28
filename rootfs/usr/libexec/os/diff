@@ -1,0 +1,17 @@
+#!/bin/sh
+# Shows which packages the next restart changes. With no update waiting, it shows what the last one changed.
+set -eu
+status=$(rpm-ostree status --json)
+pair=$(printf '%s' "$status" | jq --raw-output '
+  (.deployments | map(select(.booted))[0]) as $running | .deployments[0] as $next
+  | (if $next.booted then [.deployments[1] // $running, $running] else [$running, $next] end)
+  | map(.checksum, .version) | join(" ")')
+read -r from from_version to to_version << END
+$pair
+END
+if [ "$from" = "$to" ]; then
+  echo "Only one system is installed, so there is nothing to compare."
+  exit 0
+fi
+echo "From $from_version to $to_version:"
+rpm-ostree db diff "$from" "$to"

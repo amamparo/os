@@ -1,0 +1,3 @@
+#!/bin/sh
+echo "An update is ready."
+[ "$1" = later ] || shutdown -r now

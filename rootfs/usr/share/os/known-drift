@@ -1,0 +1,30 @@
+# What differs from the image on a laptop nobody has changed by hand, as patterns for whole lines of
+# /usr/libexec/os/drift. A line belongs here only if the system itself or the owner's normal use writes it.
+
+# Accounts, and the machine's own name and identity.
+(added|changed) /etc/(passwd|group|shadow|gshadow|subuid|subgid)-?
+(added|changed) /etc/(machine-id|hostname|locale\.conf|vconsole\.conf|localtime|adjtime)
+added /etc/X11/xorg\.conf\.d(/00-keyboard\.conf)?
+added /etc/nvme/host(id|nqn)
+
+# The installer's disk layout, its own notes, and the arguments it gives the kernel. It also sets the default
+# target, which the image sets the same way, so that only another one shows.
+(added|changed) /etc/(fstab|crypttab)
+mount /(boot|boot/efi|home|var)
+added /etc/sysconfig/anaconda
+kernel argument (vconsole\.keymap=us|rootflags=subvol=root|rw|rhgb|quiet)
+
+# Written by Fedora's services as they run.
+added /etc/(\.updated|\.rpm-ostree-shadow-mode-fixed2\.stamp)
+(added|changed) /etc/audit/audit\.rules
+added /etc/foomatic/hashes\.d/hashes\.foomatic-opt-update
+changed /etc/modprobe\.d/tuned\.conf
+changed /etc/tuned/(active_profile|bootcmdline|ppd_base_profile|profile_mode)
+changed /etc/pki/ca-trust/extracted/java/cacerts
+# ostree runs semodule --refresh each time an update is applied, which counts the run and leaves two locks.
+added /etc/selinux/targeted/semanage\.(read|trans)\.LOCK
+changed /etc/selinux/targeted/active/commit_num
+(added|changed) /etc/cups/subscriptions\.conf(\.O)?
+
+# The networks the laptop has joined. A profile's file name is the network's name.
+added /etc/NetworkManager/system-connections/.*

@@ -52,6 +52,101 @@ boot() {
   done
 }
 
+# The pipeline's VM has one btrfs filesystem and no subvolume for home, so it is given one, before any account
+# exists. The unit that prepares the snapshots found none when the VM started, and skipped.
+home_of_its_own() {
+  truncate --size 2G /var/tmp/home.btrfs
+  expect "home is given a btrfs filesystem of its own" \
+    sh -c 'mkfs.btrfs --quiet /var/tmp/home.btrfs && mount -o loop /var/tmp/home.btrfs /var/home && restorecon /var/home'
+  systemctl restart os-snapshots.service
+}
+
+host_report() {
+  wrong=
+  [ "$mode" != vm ] || wrong="Secure Boot is not on
+The disk is not encrypted"
+  # boot() has the word on mcelog. The next three say only that time has passed, which must not stop a fix from
+  # being published. The pipeline's VM runs an image that is in no registry, so an update that comes due there fails.
+  elsewhere='mcelog[.]service |No new system has been published|This system was built from a Fedora base|Fedora stops updating'
+  [ "$mode" != vm ] || elsewhere="$elsewhere|os-update[.]service "
+  # fwupd answers with an error on a machine without any firmware it knows. A VM can be one, the laptop is not.
+  if systemd-detect-virt --vm --quiet && fwupdmgr get-updates --json 2>&1 | grep -qF 'No detected devices'; then
+    elsewhere="$elsewhere|The waiting firmware updates could not be read"
+  fi
+  # The rehearsal reaches its VM over a serial console and SSH.
+  rehearsal=
+  ! systemd-detect-virt --vm --quiet || rehearsal='kernel argument console=ttyS0|added /etc/ssh/ssh_host_.*'
+
+  # The first start only waits for a check that is already running, which began before the lines above this one.
+  systemctl start os-health.service
+  expect "the check of the host runs" systemctl start os-health.service
+  expect_output "the host has nothing wrong${wrong:+, apart from what this VM lacks}" "$wrong" \
+    jq --raw-output ".failures[] | select(test(\"^($elsewhere)\") | not)" /run/os/health.json
+  jq . /run/os/health.json
+  [ "$mode" = vm ] || expect_output "nothing on the host is unknown to the repo" "" \
+    jq --raw-output ".drift[] | select(test(\"^($rehearsal)\$\") | not)" /run/os/health.json
+  jq .drift /run/os/health.json
+  ostree admin config-diff
+}
+
+# The handler of every unit's failure asks for a new check of the host. It must work without help from here.
+failures_are_told() {
+  touch /run/before-the-failure
+  systemctl start os-failed@probe.service
+  expect "a unit's failure brings a new report" \
+    timeout 120 sh -c 'until [ /run/os/health.json -nt /run/before-the-failure ]; do sleep 1; done'
+  expect "a unit's failure is in the journal" sh -c 'journalctl --boot --identifier os | grep -qF "probe failed"'
+}
+
+# The end of a hold looks for an update at once. Here that fetches nothing, and only leaves its mark.
+holds() {
+  mkdir --parents /run/systemd/system/os-update.service.d
+  printf '[Service]\nExecCondition=\nExecStart=\nExecStart=/usr/bin/true\n' > /run/systemd/system/os-update.service.d/test.conf
+  systemctl daemon-reload
+  expect "updates are put on hold" /usr/libexec/os/hold "a test"
+  systemctl start os-update.service
+  expect_output "a hold stops the update" no systemctl show --property ConditionResult --value os-update.service
+  touch --date '9 days ago' /var/lib/os/update-checked
+  expect "the hold is ended" /usr/libexec/os/release
+  expect "no hold is left" test ! -e /var/lib/os/hold
+  expect "the laptop looks for an update when a hold ends" \
+    timeout 60 sh -c 'until [ -n "$(find /var/lib/os/update-checked -mmin -30)" ]; do sleep 1; done'
+  rm -r /run/systemd/system/os-update.service.d
+  systemctl daemon-reload
+}
+
+snapshot_numbers() { snapper --jsonout --config home list --columns number | jq '.home[].number | select(. > 0)'; }
+snapshot_count() { snapshot_numbers | wc -l; }
+
+snapshots() {
+  expect_output "the snapshots have a subvolume that only root can read, with snapper's label" \
+    "256 750 root:root system_u:object_r:snapperd_data_t:s0" stat --format '%i %a %U:%G %C' /var/home/.snapshots
+  [ "$mode" != laptop ] || return 0
+
+  data=/var/home/$account/.var/app/org.example.App
+  runuser --login "$account" --command "mkdir --parents $data && echo before > $data/settings"
+  label=$(stat --format '%U %C' "$data/settings")
+  before=$(snapshot_count)
+  expect "the hourly snapshot is taken" systemctl start --wait snapper-timeline.service
+  expect_output "there is one snapshot more" $((before + 1)) snapshot_count
+  expect "old snapshots are cleaned up" systemctl start --wait snapper-cleanup.service
+  number=$(snapshot_numbers | tail -n 1)
+
+  runuser --login "$account" --command "echo after > $data/settings"
+  if output=$(echo yes | SUDO_USER=$account /usr/libexec/os/restore-app org.example.App "$number" 2>&1); then
+    echo "ok   an app's settings are restored from a snapshot"
+  else
+    fail "an app's settings are restored from a snapshot"
+    printf '%s\n' "$output"
+  fi
+  expect_output "the restored settings are the old ones" before cat "$data/settings"
+  expect_output "the restored settings keep their owner and SELinux label" "$label" stat --format '%U %C' "$data/settings"
+  expect_output "the settings they replaced are kept" after \
+    sh -c "cat /var/home/$account/.var/app-before-restore/org.example.App-*/settings"
+  expect "a snapshot is deleted" snapper --config home delete "$number"
+  snapper --config home list
+}
+
 updates() {
   expect_output "the update timer is enabled" enabled systemctl is-enabled os-update.timer
   expect_output "the update timer is waiting" active systemctl is-active os-update.timer
@@ -98,7 +193,7 @@ refuses() {
 # In a VM, run before any account is added: GNOME offers its first-boot setup only while there is none.
 # On the laptop the owner has been through that setup, which made the account and saved the Wi-Fi network.
 installed_by_the_stick() {
-  expect "Secure Boot is on" sh -c 'mokutil --sb-state | grep -qx "SecureBoot enabled"'
+  expect_output "Secure Boot is on" "SecureBoot enabled" mokutil --sb-state
   expect_output "the hostname is thinkpad" thinkpad hostname
   expect "the disk is unlocked from LUKS2" sh -c \
     'cryptsetup status "$(findmnt --noheadings --nofsroot --output SOURCE /sysroot)" | grep -q "type: *LUKS2"'
@@ -134,22 +229,17 @@ installed_by_the_stick() {
   rpm --query bootc systemd flatpak
 }
 
-# What Fedora's own base is denied on every boot of this VM. Nothing here comes from this image:
-# bootupd reads the record that bootc install leaves on the disk, from a domain Fedora ships permissive;
-# and tuned runs bootc, whose probe for the right to set an unknown label is refused, as it should be.
-without_fedoras_own() {
-  grep -vE \
-    -e 'denied +\{ (getattr|read|open) \} for +pid=[0-9]+ comm="bootupctl" (path="/sysroot/|name=")\.bootc-aleph\.json" dev="[^"]+" ino=[0-9]+ scontext=system_u:system_r:bootupd_t:s0 tcontext=system_u:object_r:default_t:s0 tclass=file permissive=1$' \
-    -e 'denied +\{ mac_admin \} for +pid=[0-9]+ comm="chcon" capability=33 +scontext=system_u:system_r:tuned_t:s0 tcontext=system_u:system_r:tuned_t:s0 tclass=capability2 permissive=0$' \
-    -e '^type=SELINUX_ERR msg=audit\([0-9.:]+\): op=setxattr invalid_context="system_u:object_r:invalid_bootcinstall_testlabel_t:s0"$'
-}
-
 selinux_denials() {
   records=$({
     ausearch --input-logs --message avc,user_avc,selinux_err --start boot --raw 2> /dev/null
     journalctl --boot --dmesg --no-pager --grep 'avc: +denied' 2> /dev/null
   } | grep -E 'denied|type=SELINUX_ERR')
-  denials=$(printf '%s\n' "$records" | without_fedoras_own)
+  # What Fedora's own base is denied on every boot. The check of the host sets the same records aside.
+  if ! known=$(grep -vE -e '^(#|$)' /usr/share/os/known-denials); then
+    fail "the list of known SELinux denials can be read"
+    return
+  fi
+  denials=$(printf '%s\n' "$records" | grep -vE -e "$known")
   if [ -z "$denials" ]; then
     echo "ok   SELinux denied nothing since boot, apart from $(printf '%s\n' "$records" | grep -c .) records Fedora's base causes"
   else
@@ -165,8 +255,13 @@ checks() {
   expect "the system files are read-only" sh -c '! touch /usr/os-probe'
   boot
   [ "$mode" = vm ] || installed_by_the_stick
+  [ "$mode" != vm ] || home_of_its_own
+  host_report
+  [ "$mode" = laptop ] || failures_are_told
   updates
+  [ "$mode" = laptop ] || holds
   nix_as_a_user "$1"
+  snapshots
   selinux_denials
 }
 

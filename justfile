@@ -45,3 +45,43 @@ stick:
 # Try `just stick` with stand-ins for GitHub, the disks and the password prompt. Runs on a Mac only.
 stick-rehearsal:
     @tests/stick-rehearsal.sh
+
+# On the laptop: what the last check of the host found. It runs at each start, once a day and after a failure.
+[group('laptop')]
+status:
+    @/usr/libexec/os/status
+
+# On the laptop: look for a newer system now, and fetch it. It starts at the next restart.
+[group('laptop')]
+update:
+    @sudo /usr/libexec/os/update
+
+# On the laptop: the systems that can be started or gone back to.
+[group('laptop')]
+generations:
+    @/usr/libexec/os/generations
+
+# On the laptop: the packages that the next restart changes, or that the last one changed.
+[group('laptop')]
+diff:
+    @/usr/libexec/os/diff
+
+# On the laptop: go back to the other installed system. It shows the command and asks first.
+[group('laptop')]
+os-rollback:
+    @sudo /usr/libexec/os/rollback
+
+# On the laptop: stop updates, with a reason, until `just release`.
+[group('laptop')]
+hold +reason:
+    @sudo /usr/libexec/os/hold {{ quote(reason) }}
+
+# On the laptop: end a hold.
+[group('laptop')]
+release:
+    @sudo /usr/libexec/os/release
+
+# On the laptop: bring back an app's settings and data from a snapshot. Without a number it lists the snapshots.
+[group('laptop')]
+restore-app app snapshot='':
+    @sudo /usr/libexec/os/restore-app {{ quote(app) }} {{ quote(snapshot) }}

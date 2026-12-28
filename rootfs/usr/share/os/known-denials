@@ -1,0 +1,7 @@
+# What SELinux denies Fedora's own base on every boot, as patterns for whole audit records. Nothing here comes
+# from this image. tuned runs bootc, whose probe for the right to set an unknown label is refused, as it should be.
+denied +\{ mac_admin \} for +pid=[0-9]+ comm="chcon" capability=33 +scontext=system_u:system_r:tuned_t:s0 tcontext=system_u:system_r:tuned_t:s0 tclass=capability2 permissive=0$
+^type=SELINUX_ERR msg=audit\([0-9.:]+\): op=setxattr invalid_context="system_u:object_r:invalid_bootcinstall_testlabel_t:s0"$
+# Only in a VM that bootc install made: bootupd, from a domain Fedora ships permissive, reads the record that
+# bootc install leaves on the disk.
+denied +\{ (getattr|read|open) \} for +pid=[0-9]+ comm="bootupctl" (path="/sysroot/|name=")\.bootc-aleph\.json" dev="[^"]+" ino=[0-9]+ scontext=system_u:system_r:bootupd_t:s0 tcontext=system_u:object_r:default_t:s0 tclass=file permissive=1$

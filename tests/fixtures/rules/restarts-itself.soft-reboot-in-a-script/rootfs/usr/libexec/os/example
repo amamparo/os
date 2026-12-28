@@ -1,0 +1,2 @@
+#!/bin/sh
+bootc upgrade --soft-reboot=auto

@@ -8,6 +8,8 @@ lang en_US.UTF-8
 keyboard --vckeymap=us --xlayouts=us
 network --hostname=thinkpad
 rootpw --lock
+# Without this the installer copies Fedora's firewall zone to /etc, where later changes to it never arrive.
+firewall --use-system-defaults
 # The laptop turns itself off when the install is done, so the stick is pulled out of a machine that is off.
 shutdown
 

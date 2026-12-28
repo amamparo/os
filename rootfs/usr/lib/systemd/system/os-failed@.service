@@ -1,6 +1,9 @@
 [Unit]
 Description=Record that %i failed
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/logger --priority daemon.err --tag os "%i failed. Its log: journalctl --boot --unit %i"
+# A check of the host that fails must not ask for the next one.
+ExecStart=/usr/bin/sh -c 'case %i in os-health.service | os-health.path) ;; *) touch /run/os-health.request ;; esac'

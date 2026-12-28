@@ -1,0 +1,14 @@
+[Unit]
+Description=Create the subvolume that holds the snapshots of /var/home
+RequiresMountsFor=/var/home
+OnFailure=os-failed@%n.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Only a btrfs subvolume can be snapshotted, and 256 is the inode number of every subvolume's root.
+ExecCondition=/usr/bin/sh -c 'test "$$(stat --file-system --format=%%T /var/home) $$(stat --format=%%i /var/home)" = "btrfs 256"'
+ExecStart=/usr/libexec/os/snapshots
+
+[Install]
+WantedBy=multi-user.target

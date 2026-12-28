@@ -24,7 +24,7 @@ Check the ISO's checksum against Fedora's signed checksum file.
 ## What is likely to break
 
 - The image build stops if Fedora's own `policy.json` gained a rule that ours lacks. Copy the rule into ours.
-- `tests/vm.sh` sets aside exact SELinux records from Fedora's base. A new release can word them differently or add others. A new one needs its cause found before it is set aside.
+- `rootfs/usr/share/os/known-denials` sets aside exact SELinux records from Fedora's base, and `known-drift` beside it what Fedora's own services change in `/etc`. A new release can word them differently or add others. A new one needs its cause found before it is set aside.
 - The installer's dialogue, which `tests/install.sh` types answers to, and what the installer leaves behind, which `installer/os.ks` cleans up.
 - GNOME extensions that do not support the new GNOME yet.
 
@@ -38,8 +38,8 @@ Check the ISO's checksum against Fedora's signed checksum file.
 
 ## Going back
 
-Choose the pinned system in the boot menu, or run `sudo bootc rollback` and restart. Both are boot-changing, so the owner says yes first. Going back does not undo what newer apps have done to their own settings.
+Restart and choose the pinned system in the boot menu. Then run `sudo /usr/libexec/os/rollback` and choose the system that is running, because the new release would otherwise start again next time. Without the boot menu the command offers only the two newest systems, and from the second image of the new release on, both of those are the new release. The command shows what it does and waits for the owner's yes. Going back does not undo what newer apps have done to their own settings.
 
-The laptop goes on following `stable`, so the next update would bring the new release again. Revert the commit and push, so that `stable` returns to the old release.
+The command also puts updates on hold, because the next update would bring the new release again. Revert the commit and push, so that `stable` returns to the old release. Wait until the pipeline run of that push is green, and only then end the hold with `sudo /usr/libexec/os/release`. It warns only while the newest image is the very one you went back from, and one is built every day.
 
 When the new release has proven itself, unpin the old system: `sudo ostree admin pin --unpin <its position>`.

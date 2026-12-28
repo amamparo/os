@@ -3,7 +3,6 @@ Description=Look for a newer OS image four times a day
 
 [Timer]
 OnCalendar=00/6:00
-RandomizedDelaySec=30min
 Persistent=true
 
 [Install]

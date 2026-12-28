@@ -1,0 +1,81 @@
+#!/bin/sh
+# Brings back the settings and data of one Flatpak app from a snapshot. What the app has now is moved aside and
+# never deleted. Usage: restore-app <app id> [snapshot number]. Without a number it lists the snapshots.
+set -eu
+user=${SUDO_USER:-}
+if [ "$(id -u)" != 0 ] || [ -z "$user" ] || [ "$user" = root ]; then
+  echo "Start this from your own account, with sudo."
+  exit 1
+fi
+app=${1:-}
+number=${2:-}
+# Both become parts of a path.
+case $app in
+  '' | .* | *[!A-Za-z0-9._-]*) echo "Usage: restore-app <app id> [snapshot number]. An app's id looks like org.gimp.GIMP."; exit 2 ;;
+esac
+case $number in
+  *[!0-9]*) echo "$number is not the number of a snapshot."; exit 2 ;;
+esac
+
+home=$(realpath "$(getent passwd "$user" | cut -d: -f6)")
+data=.var/app/$app
+snapshots=/var/home/.snapshots
+# A snapshot holds /var/home, so the path inside it starts after that.
+inside() { echo "$snapshots/$1/snapshot${home#/var/home}/$data"; }
+
+if [ -z "$number" ]; then
+  echo "Snapshots that hold $app:"
+  snapper --jsonout --config home list --columns number,date |
+    jq --raw-output '.home[] | select(.number > 0) | "\(.number) \(.date)"' | while read -r snapshot date; do
+    [ ! -d "$(inside "$snapshot")" ] || echo "  $snapshot  $date"
+  done
+  echo "To bring one back: sudo /usr/libexec/os/restore-app $app <number>"
+  exit 0
+fi
+
+saved=$(inside "$number")
+if [ ! -d "$saved" ]; then
+  echo "Snapshot $number does not hold $app. Nothing has changed."
+  exit 1
+fi
+if [ "$(realpath "$saved")" != "$saved" ]; then
+  echo "What $app has is a link to another place, so it cannot be restored like this. The snapshot is in"
+  echo "$snapshots/$number/snapshot. Nothing has changed."
+  exit 1
+fi
+
+aside=$home/.var/app-before-restore/$app-$(date +%Y%m%d-%H%M%S)
+echo "This brings back what $app had in snapshot $number, with:"
+echo "  cp $saved $home/$data"
+# A link to a place that is not there has to make way too.
+present() { [ -e "$home/$data" ] || [ -L "$home/$data" ]; }
+if present; then
+  echo "What it has now is kept in $aside, until you delete that."
+fi
+printf 'To go on, type yes: '
+read -r answer || answer=
+[ "$answer" = yes ] || { echo "Nothing has changed."; exit 1; }
+
+# The copy is complete before anything of the owner's is touched. It shares its space on the disk with the snapshot.
+runuser --user "$user" -- mkdir --parents "$home/.var/app" "$home/.var/app-before-restore"
+copy=$(mktemp --directory "$home/.var/app-before-restore/.copy.XXXXXX")
+trap 'rm -rf "$copy"' EXIT
+# Run as root, because only root may read a snapshot, and it keeps each file's owner and SELinux label.
+if ! cp --archive --reflink=auto --preserve=context "$saved" "$copy/"; then
+  echo "The copy failed. Nothing has changed."
+  exit 1
+fi
+# Asked this late, so that an app opened during the question or the copy is seen too.
+running=$(runuser --user "$user" -- env XDG_RUNTIME_DIR="/run/user/$(id -u "$user")" flatpak ps --columns=application)
+if printf '%s\n' "$running" | grep -qxF -e "$app"; then
+  echo "$app is running. Close it first, and start this again. Nothing has changed."
+  exit 1
+fi
+trap '' INT TERM HUP
+! present || mv --no-target-directory "$home/$data" "$aside"
+mv --no-target-directory "$copy/$app" "$home/$data" || {
+  echo "This did not work. What $app had is in $aside."
+  exit 1
+}
+echo "Done. $app has what it had in snapshot $number."
+[ ! -e "$aside" ] && [ ! -L "$aside" ] || echo "What it had before is in $aside."
