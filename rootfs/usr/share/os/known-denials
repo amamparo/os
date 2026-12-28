@@ -5,3 +5,6 @@ denied +\{ mac_admin \} for +pid=[0-9]+ comm="chcon" capability=33 +scontext=sys
 # Only in a VM that bootc install made: bootupd, from a domain Fedora ships permissive, reads the record that
 # bootc install leaves on the disk.
 denied +\{ (getattr|read|open) \} for +pid=[0-9]+ comm="bootupctl" (path="/sysroot/|name=")\.bootc-aleph\.json" dev="[^"]+" ino=[0-9]+ scontext=system_u:system_r:bootupd_t:s0 tcontext=system_u:object_r:default_t:s0 tclass=file permissive=1$
+# Only on a machine without a name of its own, such as the pipeline's VM: its network may give it one, and
+# systemd-hostnamed may not remove the note that it had none, because systemd made that note with another label.
+denied +\{ unlink \} for +pid=[0-9]+ comm="systemd-hostnam" name="default-hostname" dev="tmpfs" ino=[0-9]+ scontext=system_u:system_r:systemd_hostnamed_t:s0 tcontext=system_u:object_r:init_var_run_t:s0 tclass=file permissive=0$

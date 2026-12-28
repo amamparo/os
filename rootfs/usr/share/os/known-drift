@@ -24,6 +24,8 @@ changed /etc/pki/ca-trust/extracted/java/cacerts
 # ostree runs semodule --refresh each time an update is applied, which counts the run and leaves two locks.
 added /etc/selinux/targeted/semanage\.(read|trans)\.LOCK
 changed /etc/selinux/targeted/active/commit_num
+# An empty directory. A file in it gets a line of its own.
+added /etc/colord
 (added|changed) /etc/cups/subscriptions\.conf(\.O)?
 
 # The networks the laptop has joined. A profile's file name is the network's name.

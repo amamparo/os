@@ -234,6 +234,7 @@ M    selinux/targeted/active/commit_num
 M    pki/ca-trust/extracted/java/cacerts
 A    selinux/targeted/semanage.read.LOCK
 A    selinux/targeted/semanage.trans.LOCK
+A    colord
 A    locale.conf
 A    NetworkManager/system-connections/A network.nmconnection'
 }
@@ -495,6 +496,7 @@ health_plain_home() {
 health_denials() {
   begin denials
   says denials 'type=AVC msg=audit(1798485353.101:200): avc:  denied  { mac_admin } for  pid=812 comm="chcon" capability=33  scontext=system_u:system_r:tuned_t:s0 tcontext=system_u:system_r:tuned_t:s0 tclass=capability2 permissive=0
+type=AVC msg=audit(1798495131.602:401): avc:  denied  { unlink } for  pid=1770 comm="systemd-hostnam" name="default-hostname" dev="tmpfs" ino=790 scontext=system_u:system_r:systemd_hostnamed_t:s0 tcontext=system_u:object_r:init_var_run_t:s0 tclass=file permissive=0
 type=SELINUX_ERR msg=audit(1798485353.101:200): op=setxattr invalid_context="system_u:object_r:invalid_bootcinstall_testlabel_t:s0"
 type=AVC msg=audit(1798485353.102:201): avc:  denied  { read write } for  pid=900 comm="a" name="x" dev="dm-0" ino=5 scontext=system_u:system_r:accountsd_t:s0-s0:c0.c1023 tcontext=system_u:object_r:var_t:s0 tclass=file permissive=0
 type=AVC msg=audit(1798485354.102:202): avc:  denied  { read write } for  pid=901 comm="a" name="x" dev="dm-0" ino=5 scontext=system_u:system_r:accountsd_t:s0-s0:c0.c1023 tcontext=system_u:object_r:var_t:s0 tclass=file permissive=0'

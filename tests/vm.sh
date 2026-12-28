@@ -62,9 +62,13 @@ home_of_its_own() {
 }
 
 host_report() {
-  wrong=
-  [ "$mode" != vm ] || wrong="Secure Boot is not on
-The disk is not encrypted"
+  # Compared as lists, so that a report that is missing or broken is not taken for one with nothing in it.
+  lacks=
+  wrong='[]'
+  [ "$mode" != vm ] || {
+    lacks=", apart from what this VM lacks"
+    wrong='["Secure Boot is not on","The disk is not encrypted"]'
+  }
   # boot() has the word on mcelog. The next three say only that time has passed, which must not stop a fix from
   # being published. The pipeline's VM runs an image that is in no registry, so an update that comes due there fails.
   elsewhere='mcelog[.]service |No new system has been published|This system was built from a Fedora base|Fedora stops updating'
@@ -80,11 +84,11 @@ The disk is not encrypted"
   # The first start only waits for a check that is already running, which began before the lines above this one.
   systemctl start os-health.service
   expect "the check of the host runs" systemctl start os-health.service
-  expect_output "the host has nothing wrong${wrong:+, apart from what this VM lacks}" "$wrong" \
-    jq --raw-output ".failures[] | select(test(\"^($elsewhere)\") | not)" /run/os/health.json
+  expect_output "the host has nothing wrong$lacks" "$wrong" \
+    jq --compact-output ".failures | map(select(test(\"^($elsewhere)\") | not))" /run/os/health.json
   jq . /run/os/health.json
-  [ "$mode" = vm ] || expect_output "nothing on the host is unknown to the repo" "" \
-    jq --raw-output ".drift[] | select(test(\"^($rehearsal)\$\") | not)" /run/os/health.json
+  [ "$mode" = vm ] || expect_output "nothing on the host is unknown to the repo" "[]" \
+    jq --compact-output ".drift | map(select(test(\"^($rehearsal)\$\") | not))" /run/os/health.json
   jq .drift /run/os/health.json
   ostree admin config-diff
 }
