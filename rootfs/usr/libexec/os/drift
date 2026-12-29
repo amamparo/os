@@ -56,12 +56,21 @@ files() {
   done
 }
 
+# fedora-third-party writes this file whether the owner accepts sources from outside Fedora or refuses them, so the
+# file says nothing by being there. Each setting in it does.
+package_sources() {
+  overrides=/etc/dnf/repos.override.d/99-config_manager.repo
+  [ ! -e "$overrides" ] ||
+    sed -nE -e '/^\[/h' -e '/^(#|\[|$)/!{G;s/(.*)\n(.*)/package source \2 has \1/p;}' "$overrides"
+}
+
 items=$(mktemp)
 trap 'rm -f "$items"' EXIT
 etc >> "$items" || unreadable "what differs in /etc"
 systems >> "$items" || unreadable "the installed systems"
 mounts >> "$items" || unreadable "the mounts in /etc/fstab"
 kernel_arguments >> "$items" || unreadable "the kernel's arguments"
+package_sources >> "$items" || unreadable "the settings of package sources"
 files >> "$items" || unreadable "the places outside the image"
 
 # An empty list of patterns would hide everything.

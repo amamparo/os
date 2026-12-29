@@ -26,7 +26,7 @@ This is the device half of Phase 3's go or no-go: Nix builds in its sandbox for 
 
 The same command is the device half of Phase 4. Run it only after the laptop has restarted into an image that has `/usr/libexec/os/health`: on an older one the new checks fail because there is nothing to check. If the first such image does not start, [decisions.md](decisions.md), "Accepted limits", has the commands for the older system.
 
-It asks for a report with nothing wrong and nothing unknown to the repo. One item is expected on this laptop, and is real: its installer copied Fedora's firewall zone to `/etc/firewalld/zones/FedoraWorkstation.xml`, with an `.old` beside it, before the kickstart was told not to. That copy hides later changes to Fedora's own zone, and the way out is to delete both files once, with the owner's yes. Anything else that shows up needs its cause found first. If the cause is Fedora's own service or the owner's normal use, it becomes a line in `rootfs/usr/share/os/known-drift`.
+It asks for a report with nothing wrong and nothing unknown to the repo. The first run, on 2026-12-28, passed 31 of 32 parts. The last one named the two copies of Fedora's firewall zone that this laptop's installer had left in `/etc/firewalld/zones` before the kickstart was told not to, and the file in which `fedora-third-party` keeps a refusal. The copies hid later changes to Fedora's own zone, and the owner deleted both that day. The file is in `known-drift` since. Anything that shows up later needs its cause found first. If the cause is Fedora's own service or the owner's normal use, it becomes a line in `rootfs/usr/share/os/known-drift`.
 
 ## The workload (Phase 5)
 

@@ -28,5 +28,10 @@ changed /etc/selinux/targeted/active/commit_num
 added /etc/colord
 (added|changed) /etc/cups/subscriptions\.conf(\.O)?
 
+# What fedora-third-party writes when software sources from outside Fedora are refused. Every setting in the file has
+# a line of its own.
+added /etc/dnf/repos\.override\.d/99-config_manager\.repo
+package source \[rpmfusion-nonfree-(nvidia-driver|steam)\] has enabled=0
+
 # The networks the laptop has joined. A profile's file name is the network's name.
 added /etc/NetworkManager/system-connections/.*
