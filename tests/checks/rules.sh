@@ -165,6 +165,18 @@ plaintext_secret() {
   done
 }
 
+# The laptop takes only the key that opens the secrets, and .sops.yaml is what the next change locks them to.
+locked_to_another_key() {
+  [ -d secrets ] && [ -e .sops.yaml ] || return 0
+  recipients=$(yq -N '.creation_rules[].age' .sops.yaml | tr -d ' ' | tr ',' '\n' | sort -u)
+  find secrets -type f -name '*.json' | while IFS= read -r file; do
+    # sops keeps each other kind of key, such as PGP's, in a list of its own.
+    [ "$(yq -N -p json -o yaml '.sops.age[].recipient' "$file" | sort -u)" = "$recipients" ] &&
+      yq -e -p json -o yaml '.sops | del(.age) | map(select(kind == "seq" and length > 0)) | length == 0' "$file" > /dev/null 2>&1 ||
+      echo "locked-to-another-key: $file is not locked to the key in .sops.yaml, and to it alone"
+  done
+}
+
 violations=$(
   unparsable json -name '*.json' -o -name flake.lock
   unparsable toml -name '*.toml'
@@ -177,6 +189,7 @@ violations=$(
   unverified_install
   secret_in_kickstart
   plaintext_secret
+  locked_to_another_key
 )
 
 [ -n "$violations" ] || exit 0

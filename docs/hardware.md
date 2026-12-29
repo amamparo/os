@@ -30,8 +30,9 @@ It asks for a report with nothing wrong and nothing unknown to the repo. The fir
 
 ## The workload (Phase 5)
 
-1. **Work through the checklist** below and fill in the result column.
-2. **Decide the failures.** Every item that fails gets a home chosen by the owner: a package in the image, a vendor build in the home directory, or dropped.
+1. **Close REAPER and run the command of Phase 3 again.** It now also checks the user environment, herdr, Claude Desktop, VS Code, REAPER, Neovim and the default browser.
+2. **Work through the checklist** below and fill in the result column.
+3. **Decide the failures.** Every item that fails gets a home chosen by the owner: a package in the image, a vendor build in the home directory, or dropped.
 
 The five Flatpak IDs the workload needs existed on Flathub on 2026-12-26: `fm.reaper.Reaper`, `com.valvesoftware.Steam`, `com.brave.Browser`, `com.visualstudio.code`, `com.jetbrains.IntelliJ-IDEA-Ultimate`.
 

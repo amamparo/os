@@ -1,0 +1,27 @@
+#!/bin/sh
+# Puts declared settings into a JSON file that an app rewrites itself. Usage: merge-json <declared> <file>
+# All else in the file keeps its value. Comments and trailing commas are read, as VS Code has them, but not written
+# back, so a file that already has the declared settings is not touched, and one that changes is kept beside itself.
+set -eu
+declared=$1
+file=$2
+
+# Strings are matched first, so that what looks like a comment inside one stays.
+found='{}'
+[ ! -e "$file" ] || found=$(jq --raw-input --slurp '
+  def without($pattern): gsub("(?<text>\"(\\\\.|[^\"\\\\])*\")|" + $pattern; .text // "");
+  without("//[^\n]*|/\\*[\\s\\S]*?\\*/") | without(",(?=\\s*[}\\]])")
+  | if test("\\S") then fromjson | objects // error("not an object") else {} end' "$file") || {
+  echo "$file could not be read as JSON. Nothing in it was changed."
+  exit 1
+}
+merged=$(printf '%s' "$found" | jq --slurpfile declared "$declared" '. * $declared[0]')
+[ "$merged" != "$found" ] || exit 0
+
+mkdir -p "$(dirname "$file")"
+new=$(mktemp "$file.XXXXXX")
+trap 'rm -f "$new"' EXIT
+printf '%s\n' "$merged" > "$new"
+# Another name for the old one, which needs no room on a full disk and is never cut short.
+[ ! -s "$file" ] || ln "$file" "$file.before-$(date +%Y%m%d%H%M%S)"
+mv "$new" "$file"

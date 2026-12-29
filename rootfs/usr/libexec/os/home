@@ -24,7 +24,7 @@ case ${1:-} in
     # Only what the image would hold. A checkout has much more in it, and Nix would copy all of that.
     flake=$(mktemp -d)
     trap 'rm -rf "$flake"' EXIT
-    cp -R "$1/flake.nix" "$1/flake.lock" "$1/home" "$flake/"
+    cp -R "$1/flake.nix" "$1/flake.lock" "$1/home" "$1/secrets" "$flake/"
     tried=$(nix hash path "$flake")
     ;;
 esac

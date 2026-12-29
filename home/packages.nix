@@ -15,7 +15,6 @@
     jq
     just
     lazygit
-    neovim
     podman-tui
     ripgrep
     uv

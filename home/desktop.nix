@@ -4,14 +4,16 @@ let
   wallpaper = "file://${config.xdg.dataHome}/backgrounds/amber-d.jxl";
   terminalProfile = "2f0c1b8e6d5a4c7f9b3e8a1d0c6f5e24";
   spareProfile = "8c4d2a6f1e9b4b03a7d5c2f0e8b16a39";
+  toINI = lib.generators.toINI { };
 in
 {
   # Fedora's file of this name is a newer picture. This one is from gnome-backgrounds 50.0,
   # Copyright (c) 2023 David Lapshin, CC BY-SA 3.0, https://creativecommons.org/licenses/by-sa/3.0/
   xdg.dataFile."backgrounds/amber-d.jxl".source = ./files/amber-d.jxl;
 
-  # GNOME Settings writes a choice of its own to ~/.config/mimeapps.list, which comes before this file.
-  xdg.dataFile."applications/mimeapps.list".text = lib.generators.toINI { } {
+  # GNOME Settings writes a choice of its own to ~/.config/mimeapps.list, which comes before this file. Brave cannot see
+  # either from its sandbox, so a policy in the image (/etc/brave) keeps it from asking to be the default.
+  xdg.dataFile."applications/mimeapps.list".text = toINI {
     "Default Applications" = lib.genAttrs [
       "text/html"
       "x-scheme-handler/about"
@@ -21,6 +23,64 @@ in
       "x-scheme-handler/unknown"
     ] (_: "com.brave.Browser.desktop");
   };
+
+  # Brave's own entry with another name. It stands in for the one of the same file name that Flatpak makes.
+  xdg.dataFile."applications/com.brave.Browser.desktop".text =
+    # The format wants this section first.
+    toINI {
+      "Desktop Entry" = {
+        Type = "Application";
+        Name = "Web Browser";
+        Comment = "Access the Internet";
+        Keywords = "Brave;Browser;Internet;WWW;";
+        # Hides the entry until the app is there.
+        TryExec = "${config.xdg.dataHome}/flatpak/exports/bin/com.brave.Browser";
+        Exec = "flatpak run --file-forwarding com.brave.Browser @@u %U @@";
+        Icon = "com.brave.Browser";
+        StartupNotify = true;
+        StartupWMClass = "brave-browser";
+        Categories = "Network;WebBrowser;";
+        MimeType = lib.concatMapStrings (type: "${type};") [
+          "application/pdf"
+          "application/rdf+xml"
+          "application/rss+xml"
+          "application/xhtml+xml"
+          "application/xhtml_xml"
+          "application/xml"
+          "image/gif"
+          "image/jpeg"
+          "image/png"
+          "image/webp"
+          "text/html"
+          "text/xml"
+          "x-scheme-handler/http"
+          "x-scheme-handler/https"
+          "x-scheme-handler/ipfs"
+          "x-scheme-handler/ipns"
+        ];
+        Actions = "new-window;new-private-window;new-tor-window;";
+        X-Flatpak = "com.brave.Browser";
+      };
+    }
+    + "\n"
+    + toINI {
+      "Desktop Action new-window" = {
+        Name = "New Window";
+        Exec = "flatpak run com.brave.Browser";
+      };
+      "Desktop Action new-private-window" = {
+        Name = "New Private Window";
+        Exec = "flatpak run com.brave.Browser --incognito";
+      };
+      "Desktop Action new-tor-window" = {
+        Name = "New Private Window with Tor";
+        Exec = "flatpak run com.brave.Browser --tor";
+      };
+    };
+
+  home.activation.gitFolder = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+    run /usr/libexec/os/bookmark "$HOME/git"
+  '';
 
   dconf.settings = {
     "org/gnome/desktop/background" = {

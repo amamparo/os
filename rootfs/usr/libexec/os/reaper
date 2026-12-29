@@ -1,0 +1,89 @@
+#!/bin/sh
+# Puts the repo's REAPER files and settings where REAPER reads them. Usage: reaper <directory>
+# The directory is what home/reaper.nix makes. In it, home/ holds files by their place in the home directory, and
+# merge/ holds the lines that belong in files which REAPER writes itself.
+# A declared line always wins. A file that something else has changed since it was put there is left as it is, and
+# nothing is ever deleted.
+set -eu
+export LC_ALL=C
+declared=$1
+app=fm.reaper.Reaper
+resources=$HOME/.var/app/$app/config/REAPER
+# Every version ever put, because a snapshot can bring back an old one.
+put=${XDG_STATE_HOME:-$HOME/.local/state}/os/reaper-files
+
+# REAPER writes its settings when it closes, over whatever is there.
+open() {
+  apps=$(flatpak ps --columns=application) || exit
+  printf '%s\n' "$apps" | grep -qxF -e "$app"
+}
+while open; do sleep 60; done
+
+# Real files, because the sandbox cannot see a link's target in the Nix store.
+files() {
+  find -L "$declared/home" -type d -printf '%P\n' | while IFS= read -r place; do mkdir -p "$HOME/$place"; done
+  mkdir -p "${put%/*}"
+  touch "$put"
+  find -L "$declared/home" -type f -printf '%P\n' | while IFS= read -r file; do
+    ours=$(sha256sum < "$declared/home/$file")
+    if [ -s "$HOME/$file" ]; then theirs=$(sha256sum < "$HOME/$file"); else theirs=; fi
+    if [ -n "$theirs" ] && [ "$theirs" != "$ours" ] && ! grep -qxF -e "$theirs$file" "$put"; then
+      echo "Left as it is, because something else has changed it: $HOME/$file"
+      continue
+    fi
+    # Before the file itself, so that one put just before a power cut is known too.
+    grep -qxF -e "$ours$file" "$put" || printf '%s\n' "$ours$file" >> "$put"
+    [ "$theirs" != "$ours" ] || continue
+    # One that was stopped before the next line left a file that nobody may write.
+    cp --force "$declared/home/$file" "$HOME/$file.new"
+    chmod 644 "$HOME/$file.new"
+    mv "$HOME/$file.new" "$HOME/$file"
+  done
+}
+
+# REAPER takes the last section of a name, and reads names of sections and keys in either case.
+ini() {
+  awk '
+    NR == FNR {
+      if (/^\[/) { section = tolower($0); names[++count] = $0 }
+      else if (at = index($0, "=")) {
+        lines[section] = lines[section] $0 "\n"
+        ours[section, tolower(substr($0, 1, at - 1))]
+      }
+      next
+    }
+    /^\[/ { section = tolower($0); print; printf "%s", lines[section]; seen[section]; next }
+    (at = index($0, "=")) && ((section, tolower(substr($0, 1, at - 1))) in ours) { next }
+    { print }
+    END {
+      for (i = 1; i <= count; i++)
+        if (!(tolower(names[i]) in seen)) printf "%s\n%s\n", names[i], lines[tolower(names[i])]
+    }' "$@"
+}
+
+# KEY <modifiers> <key> <command> <section>, and a comment. REAPER adds a multiple of 256 to some keys of the wheel.
+keys() {
+  awk '
+    function name() { return $2 " " $3 % 256 " " $5 }
+    NR == FNR { ours[name()] = $4; lines[++count] = $0; names[count] = name(); next }
+    $1 == "KEY" && $2 == 255 && (name() in ours) {
+      if ($4 != ours[name()] || (name() in seen)) next
+      seen[name()]
+    }
+    { print }
+    END { for (i = 1; i <= count; i++) if (!(names[i] in seen)) print lines[i] }' "$@"
+}
+
+merge() {
+  file=$resources/$1
+  [ -e "$file" ] || : > "$file"
+  # Replaced in one step, with the mode it had.
+  cp --force --preserve "$file" "$file.new"
+  "$2" "$declared/merge/$1" "$file" > "$file.new"
+  mv "$file.new" "$file"
+}
+
+files
+merge reaper.ini ini
+merge reaper-mouse.ini ini
+merge reaper-kb.ini keys

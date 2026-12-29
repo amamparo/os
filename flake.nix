@@ -9,6 +9,11 @@
     };
     # There is a branch of the same name, and the short form would follow that.
     nix-flatpak.url = "github:gmodena/nix-flatpak?ref=refs/tags/v0.8.0";
+    # It makes no releases.
+    sops-nix = {
+      url = "github:Mic92/sops-nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =
@@ -16,6 +21,7 @@
       nixpkgs,
       home-manager,
       nix-flatpak,
+      sops-nix,
       ...
     }:
     let
@@ -27,6 +33,7 @@
         };
         modules = [
           nix-flatpak.homeManagerModules.nix-flatpak
+          sops-nix.homeManagerModules.sops
           ./home
         ];
       };

@@ -2,9 +2,15 @@
 {
   imports = [
     ./desktop.nix
+    ./drift.nix
     ./flatpaks.nix
     ./git.nix
+    ./herdr.nix
+    ./ides.nix
+    ./neovim.nix
     ./packages.nix
+    ./reaper.nix
+    ./secrets.nix
     ./shell.nix
   ];
 
@@ -20,18 +26,34 @@
   targets.genericLinux.gpu.enable = false;
 
   # The image's own units have theirs, which `just check` sees to.
-  systemd.user.services = lib.genAttrs [
-    "flatpak-managed-install"
-    "flatpak-managed-install-timer"
-    "nix-gc"
-  ] (_: {
-    Unit.OnFailure = [ "os-user-failed@%n.service" ];
-    Unit.OnSuccess = [ "os-user-succeeded@%n.service" ];
-  });
-  assertions = lib.mapAttrsToList (name: service: {
-    assertion = service.Unit ? OnFailure && service.Unit ? OnSuccess;
-    message = "silent-failure: ${name}.service has no OnFailure, or no OnSuccess that ends the alarm";
-  }) config.systemd.user.services;
+  systemd.user.services =
+    lib.genAttrs
+      [
+        "flatpak-managed-install"
+        "flatpak-managed-install-timer"
+        "nix-gc"
+        "reaper-settings"
+        "sops-nix"
+        "vscode-extensions"
+      ]
+      (_: {
+        Unit.OnFailure = [ "os-user-failed@%n.service" ];
+        Unit.OnSuccess = [ "os-user-succeeded@%n.service" ];
+      });
+  assertions = lib.concatLists (
+    lib.mapAttrsToList (name: service: [
+      {
+        assertion = service.Unit ? OnFailure && service.Unit ? OnSuccess;
+        message = "silent-failure: ${name}.service has no OnFailure, or no OnSuccess that ends the alarm";
+      }
+      {
+        assertion =
+          !lib.hasPrefix "/usr/libexec/os/" (toString (service.Service.ExecStart or ""))
+          || service.Unit ? ConditionPathExists;
+        message = "older-system: ${name}.service fails on a system from before its script, and has no ConditionPathExists";
+      }
+    ]) config.systemd.user.services
+  );
 
   # The IDEs and Podman Desktop talk to Podman through this. The unit is the host's own.
   xdg.configFile."systemd/user/sockets.target.wants/podman.socket".source =

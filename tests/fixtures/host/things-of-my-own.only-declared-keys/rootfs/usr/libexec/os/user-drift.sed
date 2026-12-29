@@ -1,0 +1,1 @@
+s/^    grep -E .\^setting.*/    :/

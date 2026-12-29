@@ -1,5 +1,7 @@
 [Unit]
 Description=Tell the owner what is wrong with this laptop
+# It is Home Manager's, and unlocks the address for alerts.
+After=sops-nix.service
 ConditionPathIsDirectory=/var/home/%u
 OnFailure=os-user-failed@%n.service
 OnSuccess=os-user-succeeded@%n.service

@@ -1,1 +1,1 @@
-s/seq 20/seq 1/
+s/seq 10/seq 1/

@@ -12,7 +12,7 @@
       gpg.ssh.allowedSignersFile = "${config.xdg.configHome}/git/allowed_signers";
       merge.conflictStyle = "zdiff3";
     };
-    # The owner's name and email address. This repo is public, so the file is made by hand and backed up.
+    # The owner's name and email address. This repo is public, so /usr/libexec/os/place-keys makes the file.
     includes = [ { path = "${config.xdg.configHome}/git/identity"; } ];
   };
   programs.delta = {

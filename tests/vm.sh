@@ -185,11 +185,82 @@ EOF
 
 session() { systemctl --user --machine="$account@" "$@"; }
 
+# Neovim's own check of its setup, which it runs on a small Python file. It says what is missing.
+neovim() {
+  mkdir --parents /run/os-neovim
+  echo 'x: int = "text"' > /run/os-neovim/try.py
+  cat > /run/os-neovim/check.lua << 'LUA'
+local problems = {}
+local function need(ok, what)
+  if not ok then problems[#problems + 1] = what end
+end
+local function tool(command, whose)
+  -- Some servers choose their command by the project. What such a one would start is noted here and not started.
+  if type(command) == "function" then
+    local start = vim.lsp.rpc.start
+    vim.lsp.rpc.start = function(chosen) command = chosen end
+    pcall(command)
+    vim.lsp.rpc.start = start
+  end
+  if type(command) == "table" then command = command[1] end
+  need(type(command) == "string" and vim.fn.executable(command) == 1, whose .. " needs " .. tostring(command))
+end
+
+-- LazyVim asks for the tools of a shell that this laptop does not have.
+local not_here = { fish = true, fish_indent = true }
+
+-- Half of the plugins wait for a screen, which a headless Neovim never gets.
+vim.api.nvim_exec_autocmds("UIEnter", {})
+need(vim.wait(10000, function() return vim.g.did_very_lazy end), "the start did not end")
+
+need(vim.wait(5000, function() return vim.uv.fs_stat(vim.g.lazyvim_json) end), "LazyVim cannot keep its notes")
+
+for _, plugin in pairs(require("lazy").plugins()) do
+  need(plugin._.installed, "no plugin " .. plugin.name)
+  need(vim.startswith(plugin.dir, "/nix/store/"), plugin.name .. " is not from the store")
+end
+require("lazy").load({ plugins = vim.tbl_keys(require("lazy.core.config").plugins) })
+
+local have = require("nvim-treesitter").get_installed("parsers")
+for _, language in ipairs(LazyVim.opts("nvim-treesitter").ensure_installed) do
+  need(vim.tbl_contains(have, language), "no parser for " .. language)
+end
+for name, server in pairs(LazyVim.opts("nvim-lspconfig").servers) do
+  if name ~= "*" and server and server.enabled ~= false then tool(vim.lsp.config[name].cmd, name) end
+end
+for _, formatter in ipairs(require("conform").list_all_formatters()) do
+  need(not_here[formatter.name] or not (formatter.available_msg or ""):find("^Command"), "no formatter " .. formatter.name)
+end
+for _, linters in pairs(require("lint").linters_by_ft) do
+  for _, name in ipairs(linters) do
+    if not not_here[name] then tool((require("lint").linters[name] or {}).cmd, name) end
+  end
+end
+
+need(vim.wait(60000, function() return #vim.lsp.get_clients({ bufnr = 0, name = "basedpyright" }) > 0 end), "no language server")
+need(vim.wait(60000, function() return #vim.diagnostic.get(0) > 0 end), "the language server says nothing")
+need(vim.treesitter.highlighter.active[vim.api.nvim_get_current_buf()], "no highlighting")
+need(vim.g.colors_name == "moonfly", "the colours are " .. tostring(vim.g.colors_name))
+need(vim.v.errmsg == "", vim.v.errmsg)
+for _, notice in ipairs(Snacks.notifier.get_history()) do
+  need(notice.level ~= "error" and notice.level ~= "warn", notice.msg)
+end
+
+io.stdout:write(#problems == 0 and "all there\n" or table.concat(problems, "\n") .. "\n")
+vim.cmd(#problems == 0 and "qall!" or "cquit")
+LUA
+  # Its state goes elsewhere, or this file would be in the last session that the owner can bring back.
+  expect_as_user "Neovim has its plugins, parsers and tools, and starts a language server, all without a network" \
+    "XDG_STATE_HOME=\$(mktemp --directory) timeout 180 unshare --map-current-user --net \
+      .nix-profile/bin/nvim --headless -c 'luafile /run/os-neovim/check.lua' /run/os-neovim/try.py"
+}
+
 # Has the session make a report now, and prints it.
 report_of_the_session() {
   touch /run/os-report-asked
   session start os-report-request.service
-  for _ in $(seq 60); do
+  # Before it is written, the report can wait half a minute for the network and a minute for Healthchecks.
+  for _ in $(seq 180); do
     made=$(find "/var/home/$account/.local/state/os/report.json" -newer /run/os-report-asked)
     [ -z "$made" ] || break
     sleep 1
@@ -201,7 +272,7 @@ report_of_the_session() {
 
 # GNOME clears the list of failed units when a session starts.
 failure_after_a_new_session() {
-  printf '[Unit]\nOnFailure=os-user-failed@%%n.service\nOnSuccess=os-user-succeeded@%%n.service\n[Service]\nType=oneshot\nExecStart=/usr/bin/test -e /run/os-probe\n' \
+  printf '[Unit]\nOnFailure=os-user-failed@%%n.service\nOnSuccess=os-user-succeeded@%%n.service\n[Service]\nType=oneshot\nExecCondition=/usr/bin/test ! -e /run/os-probe-skips\nExecStart=/usr/bin/test -e /run/os-probe\n' \
     > /run/systemd/user/os-probe.service
   session daemon-reload
   session start os-probe.service
@@ -210,6 +281,11 @@ failure_after_a_new_session() {
   report_now=$(report_of_the_session)
   expect "a failure is still reported after the next sign-in" \
     jq --null-input --exit-status "$report_now | any(.failures[]; startswith(\"os-probe.service has failed\"))"
+  touch /run/os-probe-skips
+  session start os-probe.service
+  sleep 2
+  expect "a run that was skipped does not end the report of a failure" test -e "/var/home/$account/.local/state/os/failed/os-probe.service"
+  rm /run/os-probe-skips
   touch /run/os-probe
   session start os-probe.service
   sleep 2
@@ -222,7 +298,7 @@ failure_after_a_new_session() {
 # Only the apps are left out: they are gigabytes, and nothing in the image decides whether Flathub has them.
 user_environment() {
   if [ "$mode" != laptop ]; then
-    for unit in flatpak-managed-install flatpak-managed-install-timer; do
+    for unit in flatpak-managed-install flatpak-managed-install-timer vscode-extensions; do
       mkdir --parents "/run/systemd/user/$unit.service.d"
       printf '[Service]\nExecStart=\nExecStart=/usr/bin/true\n' > "/run/systemd/user/$unit.service.d/test.conf"
     done
@@ -231,6 +307,8 @@ user_environment() {
       ! session is-active --quiet timers.target || break
       sleep 1
     done
+    # The environment is what must switch this on. The session that is running does not end without it.
+    rm "/var/lib/systemd/linger/$account"
     expect "the session applies the user environment" session start --wait os-home.service
   fi
   [ "$mode" = laptop ] || failure_after_a_new_session
@@ -238,10 +316,45 @@ user_environment() {
     '/usr/libexec/os/home needed; [ $? = 1 ]'
   expect_as_user "a terminal's shell starts, with its theme and tools" \
     ".nix-profile/bin/zsh -ic '[ \$ZSH_THEME = robbyrussell ] && alias vi && whence -p bat claude herdr just mise nvim zoxide'"
+  # The maker's builds run on the image's own libraries, so an image without one of them stops them.
+  expect_as_user "herdr's app and its core start, with the usage report off" \
+    "cd .nix-profile/bin && ./herdr-app --version && ./hc --version && grep HERDR_TELEMETRY=.0 herdr-app"
+  expect "terminals and agents go on after a sign-out" test -e "/var/lib/systemd/linger/$account"
+  expect_as_user "Claude Desktop starts with the sandbox of its browser engine on" \
+    "WAYLAND_DISPLAY=wayland-0 claude-desktop-unofficial --doctor | grep -F 'Chrome sandbox: enabled at runtime'"
   expect_output "a desktop setting is the repo's" "'Moonfly'" runuser --login "$account" --command \
     "dconf read /org/gnome/Ptyxis/Profiles/\$(dconf read /org/gnome/Ptyxis/default-profile-uuid | tr -d \\')/palette"
+  expect "Brave is the only browser" sh -c '! rpm --query firefox'
+  expect_output "Brave is told not to ask to be the default browser" false \
+    jq .DefaultBrowserSettingEnabled /etc/brave/policies/managed/os.json
+  # An app that is not installed cannot be the default, and the VMs have none. One of them runs the laptop's checks.
+  [ "$mode" != laptop ] || systemd-detect-virt --vm --quiet || expect_output "Brave is the default browser" com.brave.Browser.desktop \
+    runuser --login "$account" --command "gio mime x-scheme-handler/https | sed -n '1s/.*: //p'"
+  # The file is VS Code's own, so it can hold comments, which jq does not read.
+  expect_as_user "VS Code has the repo's settings in a file that it can write" \
+    "cd .var/app/com.visualstudio.code/config/Code/User && [ ! -L settings.json ] && grep -qF /app/bin/host-spawn settings.json"
+  # On the laptop the owner may have taken this out, or chosen another theme below.
+  [ "$mode" = laptop ] || expect_as_user "Files lists the folder of the repos once" \
+    "[ \$(grep -cE \"^file://\$HOME/git( |\\\$)\" .config/gtk-3.0/bookmarks) = 1 ]"
+  # It does its work only while REAPER is closed, so on the laptop REAPER must not be open now.
+  for _ in $(seq 60); do
+    [ "$(session show --property SubState --value reaper-settings.service)" = running ] || break
+    sleep 1
+  done
+  expect_output "REAPER's settings are in place" exited session show --property SubState --value reaper-settings.service
+  [ "$mode" = laptop ] || expect_as_user "REAPER will find its theme" \
+    "cd .var/app/fm.reaper.Reaper/config/REAPER && theme=\$(sed -n 's/^lastthemefn5=//p' reaper.ini) && [ -f \"\$theme\" ] && [ ! -L \"\$theme\" ]"
+  neovim
+  # The account's units can start before anybody signs in, and what is reported then reaches nobody.
+  expect_output "the owner gets a report at each sign-in" enabled session is-enabled os-report-request.service
   report_now=$(report_of_the_session)
   expect "the session reports on the laptop" jq --null-input --exit-status "$report_now | .time"
+  if [ "$mode" != laptop ]; then
+    expect "the report says that the secrets key is missing" jq --null-input --exit-status \
+      "$report_now | .failures | any(startswith(\"The secrets key is not on this laptop yet\"))"
+    expect_as_user "a new account holds nothing that the repo does not know" \
+      '! /usr/libexec/os/user-drift 2>&1 | grep .'
+  fi
   # A VM's session has no desktop to show a report on.
   if failures=$(session list-units --failed --plain --no-legend) && {
     [ -z "$failures" ] ||

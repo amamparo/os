@@ -6,6 +6,8 @@ export LC_ALL=C
 
 now=$(date +%s)
 state=${XDG_STATE_HOME:-$HOME/.local/state}/os
+applied=$state/home-applied
+address=$HOME/.config/sops-nix/secrets/alert_url
 found=$(mktemp)
 trap 'rm -f "$found"' EXIT
 mkdir -p "$state/told" || exit
@@ -34,6 +36,11 @@ units() {
     for unit in "$state/failed"/*; do
       [ -e "$unit" ] || continue
       unit=${unit##*/}
+      # What is gone, by a rollback or a change to the repo, can never succeed and end the alarm.
+      if [ "$(systemctl --user show --property LoadState --value "$unit")" = not-found ]; then
+        rm -f "$state/failed/$unit"
+        continue
+      fi
       case $(systemctl --user is-active "$unit") in
         # It may still succeed.
         active | activating) ;;
@@ -50,14 +57,15 @@ $unit" ;;
 }
 
 home() {
-  applied=$state/home-applied
   if [ -e "$applied" ] && read -r ours tried < "$applied" && [ -n "$tried" ] && [ "$tried" != "$ours" ]; then
     text="The user environment was applied from a checkout of the repo"
     if [ $((now - $(stat --format %Y "$applied"))) -lt 86400 ]; then notice "$text"; else drift "$text, over a day ago"; fi
   fi
   waiting=$state/home-waiting
+  # The unit that applies it does not run while there is nothing to apply, or during a hold. No success of its own
+  # could then end the alarm of an earlier failure.
   if [ -e /var/lib/os/hold ]; then
-    rm -f "$waiting"
+    rm -f "$waiting" "$state/failed/os-home.service"
     return
   fi
   code=0
@@ -68,7 +76,7 @@ home() {
       [ $((now - $(stat --format %Y "$waiting"))) -lt 86400 ] ||
         failure "This system's user environment has been waiting to be applied for over a day"
       ;;
-    1) rm -f "$waiting" ;;
+    1) rm -f "$waiting" "$state/failed/os-home.service" ;;
     *) failure "The user environment of this system could not be read" ;;
   esac
 }
@@ -80,6 +88,56 @@ apps() {
   [ -e "$updated" ] || touch "$updated"
   days=$(((now - $(stat --format %Y "$updated")) / 86400))
   [ "$days" -le 5 ] || failure "The apps have not been updated for $days days"
+}
+
+# The unit that unlocks them is skipped while the key is missing, and a skipped unit is no failure.
+secrets() {
+  [ -e "$applied" ] && [ ! -s "$address" ] || return 0
+  if [ -e "$HOME/.config/sops/age/keys.txt" ]; then
+    failure "The secrets are locked, so no alert leaves this laptop. Their log: journalctl --user --boot --unit sops-nix.service"
+  else
+    failure "The secrets key is not on this laptop yet, so no alert leaves it. To place the key: /usr/libexec/os/place-keys"
+  fi
+}
+
+# The user environment brings the list of what the repo declares.
+unknown_to_the_repo() {
+  [ -e "$applied" ] || return 0
+  mine=$(mktemp)
+  timeout 120 /usr/libexec/os/user-drift > "$mine" ||
+    failure "Not everything in your account that the repo should know about could be read. To see why: /usr/libexec/os/user-drift"
+  while IFS= read -r item; do
+    drift "$item"
+  done < "$mine"
+  rm -f "$mine"
+}
+
+# Healthchecks sends the owner an email when a call says /fail, and when no call has come for two days. It learns how
+# many things are wrong and not which, because a unit, an app or a file can have the owner's name in it.
+call_healthchecks() {
+  [ -s "$address" ] || return 0
+  called=$state/called
+  # Counting starts with the first report.
+  [ -e "$called" ] || touch "$called"
+  news=ok
+  path=
+  [ -z "$(items failures)" ] || { news=fail path=/fail; }
+  # Before the first check of the host after a start, no news is not good news.
+  [ "$news" = fail ] || [ -e /run/os/health.json ] || return 0
+  age=$((now - $(stat --format %Y "$called")))
+  [ "$(cat "$called")" != "$news" ] || [ "$age" -ge 18000 ] || return 0
+  # A timer that was due while the laptop slept runs as it wakes up, before the network is back.
+  /usr/libexec/os/online > /dev/null || return 0
+  # Whoever has the address can call it too. So it goes in through a pipe, and curl's own words stay unsaid.
+  # For an address that belongs to no check it answers "OK (not found)", and calls that a success too.
+  answer=$(printf 'url = "%s%s"\n' "$(cat "$address")" "$path" |
+    curl --disable --config - --silent --fail --max-time 20 --retry 2 \
+      --data "failures: $(items failures | wc -l), drift: $(items drift | wc -l)" 2> /dev/null)
+  if [ "$answer" = OK ]; then
+    echo "$news" > "$called"
+  elif [ "$age" -ge 86400 ]; then
+    failure "No call has reached Healthchecks for over a day, though there is internet"
+  fi
 }
 
 items() { sed -n "s/^$1\t//p" "$found"; }
@@ -124,9 +182,12 @@ tell() {
 }
 
 host
-units
 home
+units
 apps
+secrets
+unknown_to_the_repo
+call_healthchecks
 jq --raw-input --null-input --argjson now "$now" '
   reduce (inputs | split("\t")) as [$list, $text]
     ({time: $now, failures: [], drift: [], notices: []}; .[$list] += [$text])' "$found" > "$state/report.new" &&

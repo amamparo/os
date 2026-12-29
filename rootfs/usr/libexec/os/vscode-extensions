@@ -1,0 +1,17 @@
+#!/bin/sh
+# Installs the VS Code extensions that are missing. Usage: vscode-extensions <id>...
+# VS Code keeps the installed ones up to date itself.
+set -u
+app=com.visualstudio.code
+
+installed=$(flatpak run "$app" --list-extensions) || {
+  echo "VS Code could not say which extensions it has"
+  exit 1
+}
+code=0
+for id in "$@"; do
+  # VS Code does not care about upper and lower case here.
+  ! printf '%s\n' "$installed" | grep -qixF "$id" || continue
+  flatpak run "$app" --install-extension "$id" || code=1
+done
+exit "$code"

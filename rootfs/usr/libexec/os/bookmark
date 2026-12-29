@@ -1,0 +1,12 @@
+#!/bin/sh
+# Makes a folder and lists it in the sidebar of Files, which rewrites the list itself. Usage: bookmark <folder>
+# A bookmark that the owner has renamed stays as it is.
+set -eu
+list=${XDG_CONFIG_HOME:-$HOME/.config}/gtk-3.0/bookmarks
+
+mkdir -p "$1" "${list%/*}"
+touch "$list"
+! grep -qE "^file://$1( |\$)" "$list" || exit 0
+# A last line without its end would swallow ours.
+[ -z "$(tail -c 1 "$list")" ] || echo >> "$list"
+echo "file://$1 ${1##*/}" >> "$list"

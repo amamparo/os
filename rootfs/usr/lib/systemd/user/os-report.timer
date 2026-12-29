@@ -1,11 +1,11 @@
 [Unit]
-Description=Report to the owner soon after signing in and once a day
+Description=Report to the owner soon after signing in and four times a day
 ConditionPathIsDirectory=/var/home/%u
 
 [Timer]
 # By then the first check of the host has ended, which starts two minutes after the laptop does.
 OnStartupSec=10min
-OnCalendar=daily
+OnCalendar=00/6:00
 Persistent=true
 Unit=os-report-request.service
 

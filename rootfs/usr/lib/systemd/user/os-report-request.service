@@ -3,8 +3,14 @@ Description=Ask for a report to the owner
 # Starting os-report.service directly loses the news when it is already running.
 OnFailure=os-user-failed@%n.service
 OnSuccess=os-user-succeeded@%n.service
+# Without this the request, and the report with it, would come before the desktop can show one.
+After=graphical-session.target
 StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/touch %t/os-report.request
+
+[Install]
+# The owner's units start with the laptop (home/herdr.nix), where a report finds no desktop to show it on.
+WantedBy=graphical-session.target

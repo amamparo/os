@@ -1,8 +1,8 @@
 [Unit]
 Description=Apply a new user environment soon after signing in, and try again every hour
 ConditionPathIsDirectory=/var/home/%u
-# Signing out ends what is running, and signing in again soon after keeps the same user manager. The timer therefore
-# starts anew with every session.
+# Signing out ends what is running, and the user manager can outlive it. The timer therefore starts with the laptop,
+# and anew with every sign-in after a sign-out.
 PartOf=graphical-session.target
 
 [Timer]

@@ -1,0 +1,177 @@
+#!/bin/sh
+# Puts the secrets key on this laptop, and makes the three private files that git needs. It asks for one thing at a
+# time and skips what is done, so it is safe to start again. The key is read unseen, and it reaches no argument, no
+# log and no file but its own. docs/runbooks/keys.md in the repo describes it.
+set -eu
+umask 077
+[ -z "${SUDO_USER:-}" ] || { echo "Start this from your own account, without sudo."; exit 1; }
+
+secrets=/usr/share/os/flake/secrets/thinkpad.json
+keys=$HOME/.config/sops/age/keys.txt
+unlocked=$HOME/.config/sops-nix/secrets/alert_url
+identity=$HOME/.config/git/identity
+signers=$HOME/.config/git/allowed_signers
+ssh_key=$HOME/.ssh/id_ed25519
+new_key=false
+new_ssh_key=false
+
+say() { printf '\n%s\n' "$*"; }
+
+die() {
+  say "$*"
+  exit 1
+}
+
+# ask <question>. It asks until there is an answer, which is in $answer.
+ask() {
+  answer=
+  until [ -n "$answer" ]; do
+    printf '%s: ' "$1"
+    read -r answer || die "Nothing was typed. Start this again when you are ready."
+  done
+}
+
+wait_for_enter() {
+  printf 'Press Enter when that is done. '
+  read -r _ || die "Start this again when you are ready."
+}
+
+# The public half of the key that opens the secrets is in the file of secrets itself.
+is_the_key() { age-keygen -y 2> /dev/null | grep -qxF -e "$recipient"; }
+
+# The whole note may be pasted as well as its last line.
+read_key() {
+  key=
+  hinted=false
+  terminal=$(stty -g)
+  trap 'stty "$terminal"' EXIT
+  trap 'exit 130' INT TERM HUP
+  stty -echo
+  printf 'The key: '
+  while [ -z "$key" ] && read -r line; do
+    key=$(printf '%s\n' "$line" | sed -nE 's/.*(AGE-SECRET-KEY-[0-9A-Z-]+).*/\1/p')
+    if [ -z "$key" ] && ! $hinted; then
+      hinted=true
+      printf '\nStill waiting for the line that starts with AGE-SECRET-KEY: '
+    fi
+  done
+  # A note that was pasted twice would go on into the next question, and into the shell with its history after that.
+  stty -icanon min 0 time 5
+  cat > /dev/null
+  stty "$terminal"
+  trap - EXIT INT TERM HUP
+  echo
+}
+
+place_key() {
+  if [ -e "$keys" ] && is_the_key < "$keys"; then
+    say "The secrets key is already on this laptop."
+    return
+  fi
+  say "The secrets key unlocks the few passwords that this laptop needs, such as the one for its backups."
+  echo "Open your password manager, find the note 'os secrets key' and copy its text."
+  echo "Paste it here with Ctrl+Shift+V, then press Enter. Nothing shows as you paste."
+  read_key
+  [ -n "$key" ] || die "No key was pasted, and nothing has changed. Start this again when you have it."
+  printf '%s\n' "$key" | is_the_key ||
+    die "That key does not open this laptop's secrets, or a part of it is missing. Nothing has changed. Start this again."
+  mkdir -p "${keys%/*}"
+  chmod 700 "${keys%/*}"
+  copy=$(mktemp "${keys%/*}/.keys.XXXXXX")
+  printf '%s\n' "$key" > "$copy"
+  [ ! -e "$keys" ] || mv "$keys" "$keys.before-$(date +%Y%m%d%H%M%S)"
+  mv "$copy" "$keys"
+  # The next thing that the owner pastes goes into a website.
+  timeout 5 wl-copy --clear 2> /dev/null || true
+  new_key=true
+  say "That is the right key. It is on this laptop now, and only you can read it."
+}
+
+unlock() {
+  if systemctl --user restart sops-nix.service && [ -s "$unlocked" ]; then
+    echo "The laptop's secrets are unlocked."
+  else
+    echo "The secrets are not unlocked yet. If the user environment is still to come, they will be when it has."
+    echo "If the laptop still says so tomorrow, look at: journalctl --user --boot --unit sops-nix.service"
+  fi
+}
+
+make_identity() {
+  say "Git writes a name and an email address into every commit, and everyone can read them once it is pushed."
+  ask "Your name"
+  name=$answer
+  ask "Your email address for commits"
+  until printf '%s\n' "$answer" | grep -qxE '[^[:space:]@]+@[^[:space:]@]+'; do
+    ask "That is not an email address. Your email address for commits"
+  done
+  mkdir -p "${identity%/*}"
+  copy=$(mktemp "${identity%/*}/.identity.XXXXXX")
+  git config --file "$copy" user.name "$name"
+  git config --file "$copy" user.email "$answer"
+  mv "$copy" "$identity"
+}
+
+make_ssh_key() {
+  mkdir -p "${ssh_key%/*}"
+  ssh-keygen -q -t ed25519 -N '' -C '' -f "$ssh_key"
+  new_ssh_key=true
+}
+
+make_public_half() {
+  copy=$(mktemp "${ssh_key%/*}/.public.XXXXXX")
+  ssh-keygen -y -f "$ssh_key" > "$copy" || {
+    rm -f "$copy"
+    die "The public half of $ssh_key could not be made. Start this again."
+  }
+  mv "$copy" "$ssh_key.pub"
+}
+
+trust_ssh_key() {
+  email=$(git config --file "$identity" user.email) || die "$identity holds no email address."
+  mkdir -p "${signers%/*}"
+  copy=$(mktemp "${signers%/*}/.signers.XXXXXX")
+  [ ! -e "$signers" ] || cat "$signers" > "$copy"
+  printf '%s namespaces="git" %s\n' "$email" "$(cut -d' ' -f1,2 "$ssh_key.pub")" >> "$copy"
+  mv "$copy" "$signers"
+}
+
+give_github_the_key() {
+  say "Git signs your commits with a new SSH key and reaches GitHub with it. GitHub needs its public half, which is no secret:"
+  cut -d' ' -f1,2 "$ssh_key.pub"
+  say "1. Open https://github.com/settings/ssh/new in your browser. Title: thinkpad. Key type: Authentication Key."
+  echo "   Select the line above and copy it with Ctrl+Shift+C. Paste it into the box called Key, and click Add SSH key."
+  wait_for_enter
+  say "2. Open the same address again, for the same line. This time the key type is: Signing Key."
+  wait_for_enter
+}
+
+files_for_git() {
+  if [ -s "$identity" ] && [ -s "$signers" ] && [ -s "$ssh_key" ] && [ -s "$ssh_key.pub" ]; then
+    say "The private files for git are already there. If GitHub does not have your SSH key yet, open"
+    echo "https://github.com/settings/ssh/new twice and add this line, as Authentication Key and as Signing Key:"
+    cut -d' ' -f1,2 "$ssh_key.pub"
+    return
+  fi
+  say "Git also needs three files that are not in the repo, because the repo is public: your name and email address,"
+  echo "an SSH key, and a list that says the key is yours. If you are rebuilding this laptop, your backup has them:"
+  echo "press Enter now, bring them back from there, and start this again."
+  printf 'To make new ones, type yes: '
+  read -r answer || answer=
+  [ "$answer" = yes ] || { echo "No file for git was made."; return; }
+  [ -s "$identity" ] || make_identity
+  [ -s "$ssh_key" ] || make_ssh_key
+  [ -s "$ssh_key.pub" ] || make_public_half
+  if $new_ssh_key || [ ! -s "$signers" ]; then trust_ssh_key; fi
+  if $new_ssh_key; then give_github_the_key; fi
+  say "Git is ready."
+}
+
+command -v age-keygen > /dev/null ||
+  die "This needs a tool that comes with the user environment, which is not there yet. It arrives by itself within the hour after you first sign in."
+recipient=$(jq --raw-output '.sops.age[].recipient' "$secrets")
+[ -n "$recipient" ] || die "$secrets does not say which key opens it."
+place_key
+if $new_key || [ ! -s "$unlocked" ]; then unlock; fi
+files_for_git
+systemctl --user start os-report-request.service
+say "Done. In a minute, /usr/libexec/os/status shows whether anything is still missing."

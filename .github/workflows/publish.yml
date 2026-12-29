@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       bump:
-        description: Take today's Fedora base and nixpkgs first, as the daily run does
+        description: Take today's Fedora base, nixpkgs and herdr first, as the daily run does
         type: boolean
       promote:
         description: Move stable to this build, so the laptop installs it
@@ -75,7 +75,7 @@ jobs:
             podman login --authfile "$RUNNER_TEMP/auth.json" --username "$GITHUB_ACTOR" --password-stdin ghcr.io
           df --human-readable /
 
-      - name: Take today's Fedora base and nixpkgs
+      - name: Take today's Fedora base, nixpkgs and herdr
         id: bump
         env:
           BUMP: ${{ inputs.bump }}
@@ -107,17 +107,30 @@ jobs:
             podman run --rm --volume "$PWD:/src" "$(awk '$1 == "flake" { print $2 }' tests/images)" \
               nix --extra-experimental-features 'nix-command flakes' flake update --flake path:/src
             nixpkgs_age=$(days_since "$(jq .nodes.nixpkgs.locked.lastModified flake.lock)")
+
+            # herdr's maker names each program's newest build and its checksum in a list of its own. If that cannot be
+            # read, herdr stays as it is, and the last step says so.
+            if newest=$(for program in app core; do
+              curl --fail --silent --show-error --location --retry 5 --max-time 60 "https://releases.herdr.dev/$program/latest.json" |
+                jq --exit-status --arg program "$program" '
+                  {version} + (.targets["linux-x86_64"] | {url, sha256})
+                  | select(.version and .sha256 and (.url | startswith("https://releases.herdr.dev/"))) | {($program): .}' || exit 1
+            done | jq --slurp add); then
+              echo "$newest" > home/herdr.json
+            else
+              echo HERDR_STAYED=true >> "$GITHUB_ENV"
+            fi
           fi
           if ((base_age > 10 || nixpkgs_age > 10)); then
             echo "::error::Fedora's base is $base_age days old and nixpkgs is $nixpkgs_age days old. More than 10 means updates have stopped arriving."
             exit 1
           fi
 
-          git add base.lock flake.lock
+          git add base.lock flake.lock home/herdr.json
           if ! git diff --cached --quiet; then
             git -c user.name='github-actions[bot]' \
               -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-              commit --message 'Bump the Fedora base and nixpkgs'
+              commit --message 'Bump the Fedora base, nixpkgs and herdr'
             echo committed=true >> "$GITHUB_OUTPUT"
           fi
 
@@ -155,7 +168,7 @@ jobs:
           EOF
 
           mkdir "$RUNNER_TEMP/vm-logs"
-          bcvk libvirt run --name os --detach --firmware=uefi-insecure --filesystem=btrfs --disk-size=60G \
+          bcvk libvirt run --name os --detach --firmware=uefi-insecure --filesystem=btrfs --root-size=60G \
             --karg=systemd.wants=sshd.service --log-dir "journal,console=$RUNNER_TEMP/vm-logs" localhost/os-vm
 
           vm=$(bcvk libvirt inspect os --format=json)
@@ -269,7 +282,9 @@ jobs:
           if [[ $OUTCOME != success ]]; then
             news="@$GITHUB_REPOSITORY_OWNER This run failed or was stopped: $run"
           elif [[ -e HOLD ]]; then
-            news="@$GITHUB_REPOSITORY_OWNER \`HOLD\` is committed, so the daily run leaves the Fedora base and nixpkgs where they are: $run"
+            news="@$GITHUB_REPOSITORY_OWNER \`HOLD\` is committed, so the daily run leaves the Fedora base, nixpkgs and herdr where they are: $run"
+          elif [[ ${HERDR_STAYED:-} == true ]]; then
+            news="@$GITHUB_REPOSITORY_OWNER The list of herdr's newest builds could not be read, so herdr stays at its version. Everything else was updated: $run"
           else
             [[ -z $issue || ${STABLE_MOVED:-} != true ]] ||
               gh issue close "$issue" --repo "$GITHUB_REPOSITORY" --comment "This run passed and moved \`stable\`: $run"

@@ -1,0 +1,25 @@
+# What differs from the repo in the account of an owner who changed nothing by hand, as patterns for whole lines of
+# /usr/libexec/os/user-drift. A line belongs here only if GNOME itself or the owner's normal use writes it.
+
+# GNOME Shell: the apps' folders and their places, the languages used last, what was typed into its two prompts, the
+# apps that have shown a notification, the power profile before the last one, and the welcome that was shown.
+setting /org/gnome/shell/app-picker-layout is .*
+setting /org/gnome/desktop/app-folders/.*
+setting /org/gnome/desktop/input-sources/mru-sources is .*
+setting /org/gnome/shell/(command|looking-glass)-history is .*
+setting /org/gnome/desktop/notifications/application-children is .*
+setting /org/gnome/desktop/notifications/application/[^ ]*/application-id is .*
+setting /org/gnome/shell/last-selected-power-profile is .*
+setting /org/gnome/shell/welcome-dialog-last-shown-version is .*
+
+# GNOME's first-boot setup: the keyboard and whether to send reports to Fedora.
+setting /org/gnome/desktop/input-sources/(sources|current) is .*
+setting /org/gnome/desktop/privacy/report-technical-problems is .*
+
+# The settings daemon: where the laptop was when it last worked out the sunset, and when it last asked for a donation.
+setting /org/gnome/settings-daemon/plugins/color/night-light-last-coordinates is .*
+setting /org/gnome/settings-daemon/plugins/housekeeping/donation-reminder-last-shown is .*
+
+# Files: its windows, the view used last, and a note that old settings were taken over.
+setting /org/gnome/nautilus/window-state/.*
+setting /org/gnome/nautilus/preferences/(default-folder-viewer|migrated-gtk-settings) is .*

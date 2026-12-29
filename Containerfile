@@ -7,15 +7,50 @@ LABEL org.opencontainers.image.source=https://github.com/amamparo/os
 
 # Versions float on purpose: the daily rebuild is how Fedora's updates arrive.
 # hadolint ignore=DL3041
-RUN dnf5 install --assumeyes --exclude=gnome-extensions-app nix nix-daemon busybox snapper tailscale \
+RUN dnf5 install --assumeyes --exclude=gnome-extensions-app nix nix-daemon busybox snapper tailscale google-roboto-fonts \
       gnome-shell-extension-appindicator gnome-shell-extension-blur-my-shell gnome-shell-extension-no-overview && \
-    dnf5 remove --assumeyes gnome-software-rpm-ostree && \
+    dnf5 remove --assumeyes gnome-software-rpm-ostree firefox firefox-langpacks && \
     dnf5 clean all && \
     rm -rf /run/dnf /var/cache/* /var/lib/dnf /var/lib/tailscale /var/log/*
+
+# Claude Desktop, the one package that is not Fedora's (docs/decisions.md). Its repository is known to this step
+# alone, for this package only and under this key only. None of the package's scripts run, it changes no other
+# package, and none of its files may run as root or be where they would not update with the image.
+# On Wayland its launcher switches off the sandbox of its browser engine, unless told not to.
+# hadolint ignore=DL3041
+RUN --mount=type=tmpfs,target=/tmp \
+    app=claude-desktop-unofficial && \
+    signer=87494CF73ACC0F23AA9557B86E29E413B912E0F1 && \
+    site=https://pkg.claude-desktop-debian.dev && \
+    curl --fail --silent --show-error --location --retry 5 --output /tmp/keys "$site/KEY.gpg" && \
+    mkdir --mode 0700 /tmp/gnupg && \
+    gpg --homedir /tmp/gnupg --quiet --import /tmp/keys && \
+    gpg --homedir /tmp/gnupg --armor --export "$signer" > /tmp/key && \
+    rpm --query --all > /tmp/before && \
+    dnf5 install --assumeyes --setopt=tsflags=noscripts --repofrompath="$app,$site/rpm/\$basearch" --repo="$app" \
+      --setopt="$app.includepkgs=$app" --setopt="$app.gpgkey=file:///tmp/key" \
+      --setopt="$app.pkg_gpgcheck=1" --setopt="$app.repo_gpgcheck=1" "$app" && \
+    rpmkeys --delete "$signer" && \
+    rpm --query --all > /tmp/after && \
+    sort --output /tmp/before /tmp/before && \
+    sort --output /tmp/after /tmp/after && \
+    comm -3 /tmp/before /tmp/after > /tmp/changed && \
+    ! grep -v "^[[:space:]]$app-" /tmp/changed && \
+    rpm --query --list "$app" > /tmp/files && \
+    ! grep -vE "^/usr/(bin/$app|lib/$app(/.*)?|share/(applications|icons|metainfo)/.*)$" /tmp/files && \
+    ! grep -E '/\.\.(/|$)' /tmp/files && \
+    find "/usr/bin/$app" "/usr/lib/$app" -perm /6000 -exec chmod ug-s {} + && \
+    capable=$(getcap -r "/usr/bin/$app" "/usr/lib/$app") && test -z "$capable" && \
+    sed --in-place '2i export CLAUDE_FORCE_SANDBOX=1' "/usr/bin/$app" && \
+    update-desktop-database /usr/share/applications && \
+    gtk-update-icon-cache --force --quiet /usr/share/icons/hicolor && \
+    dnf5 clean all && \
+    rm -rf /run/dnf /var/cache/* /var/lib/dnf /var/log/*
 
 COPY rootfs/ /
 COPY flake.nix flake.lock /usr/share/os/flake/
 COPY home/ /usr/share/os/flake/home/
+COPY secrets/ /usr/share/os/flake/secrets/
 
 # GNOME Shell leaves out an extension that does not name its version, and says so only in the journal.
 # Blur my Shell below 75 stalls the sign-in on GNOME 51.
@@ -35,7 +70,7 @@ RUN systemctl --global disable grub-boot-success.timer
 RUN systemctl enable nix.mount nix-daemon.service os-update.timer fwupd-refresh.timer \
       os-health.path os-health.timer os-health-request.service \
       os-snapshots.service snapper-timeline.timer snapper-cleanup.timer tailscaled.service && \
-    systemctl --global enable os-home.timer os-report.path os-report.timer && \
+    systemctl --global enable os-home.timer os-report.path os-report.timer os-report-request.service && \
     ! systemctl is-enabled --quiet bootc-fetch-apply-updates.timer && \
     test "$(grep -rl -e '--apply' /usr/lib/systemd /etc/systemd)" = /usr/lib/systemd/system/bootc-fetch-apply-updates.service
 

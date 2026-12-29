@@ -56,6 +56,11 @@ status:
 home-try:
     @/usr/libexec/os/home "$PWD"
 
+# On the laptop: put the secrets key on it and make the private files that git needs, guided step by step.
+[group('laptop')]
+place-keys:
+    @/usr/libexec/os/place-keys
+
 # On the laptop: go back to the user environment before this one. It shows the command and asks first.
 [group('laptop')]
 home-rollback:

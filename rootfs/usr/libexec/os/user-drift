@@ -1,0 +1,70 @@
+#!/bin/sh
+# Prints one line for each app, Nix package and desktop setting in the owner's account that this repo does not know
+# about. /usr/share/os/known-user-drift lists what GNOME itself and the owner's normal use write. Exits 1 if anything
+# could not be read, and says what on standard error. Flatpaks for the whole system are in /usr/libexec/os/drift.
+set -u
+export LC_ALL=C
+declared=$HOME/.local/share/os
+status=0
+
+unreadable() {
+  echo "could not be read: $1" >&2
+  status=1
+}
+
+apps() {
+  [ -s "$declared/apps" ] || return
+  [ ! -e "$HOME/.local/share/flatpak/app" ] ||
+    find "$HOME/.local/share/flatpak/app" -mindepth 1 -maxdepth 1 -printf '%f\n' > "$work/apps" || return
+  [ ! -e "$work/apps" ] || grep -vxF -f "$declared/apps" "$work/apps" | sed 's/^/Flatpak app /'
+}
+
+# The ones that the repo declares are put back every hour (home/flatpaks.nix).
+permissions() {
+  [ -s "$declared/overrides" ] || return
+  [ ! -e "$HOME/.local/share/flatpak/overrides" ] ||
+    find "$HOME/.local/share/flatpak/overrides" -type f -printf '%f\n' > "$work/overrides" || return
+  [ ! -e "$work/overrides" ] || grep -vxF -f "$declared/overrides" "$work/overrides" | sed 's/^/Flatpak permissions of /'
+}
+
+# Home Manager keeps all that it installs in one package.
+packages() {
+  profile=$(nix profile list --json) || return
+  printf '%s' "$profile" | jq --raw-output '
+    .elements | keys_unsorted[] | select(. != "home-manager-path") | "Nix package \(.)"'
+}
+
+# From dconf's sections to one line for each key.
+lines() { sed -nE -e '/^\[.*\]$/{s||/&/|;s|/\[(.*)\]/|/\1/|;h;d;}' -e '/=/{G;s/^([^=]*)=(.*)\n(.*)$/setting \3\1 is \2/p;}'; }
+
+# A key that is declared counts wherever it is, and any other only where GNOME keeps the settings of the desktop.
+settings() {
+  [ -s "$declared/settings" ] || return
+  lines < "$declared/settings" > "$work/declared"
+  dconf dump / > "$work/dump" || return
+  lines < "$work/dump" > "$work/set"
+  sed -E 's/^(setting [^ ]* is ).*/\1/' "$work/declared" > "$work/keys"
+  {
+    grep -E '^setting /org/gnome/(desktop|shell|mutter|settings-daemon|nautilus)/' "$work/set"
+    grep -F -f "$work/keys" "$work/set"
+  } | grep -vxF -f "$work/declared"
+  sed -E 's/^(setting [^ ]* is ).*/\1/' "$work/set" | grep -vxF -f - "$work/keys" | sed 's/ is $/ was reset/'
+  return 0
+}
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+items=$work/items
+apps >> "$items" || unreadable "the Flatpak apps"
+permissions >> "$items" || unreadable "the Flatpak permissions"
+packages >> "$items" || unreadable "the Nix packages"
+settings >> "$items" || unreadable "the desktop's settings"
+
+# An empty list of patterns would hide everything.
+if known=$(grep -vE -e '^(#|$)' /usr/share/os/known-user-drift); then
+  grep -vxE -e "$known" "$items" | sort -u
+else
+  unreadable "the list of known drift"
+  sort -u "$items"
+fi
+exit "$status"

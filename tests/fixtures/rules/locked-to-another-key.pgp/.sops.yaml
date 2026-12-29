@@ -1,0 +1,3 @@
+creation_rules:
+  - path_regex: ^secrets/
+    age: age1old

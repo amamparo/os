@@ -1,6 +1,6 @@
 # Keys
 
-One command, `just keys`, makes the two keys this repo needs and locks the backup settings into it. This page says what that command does, what you will see, and what to do when it stops. "Replacing a key" says what to do when one is lost or has leaked.
+One command, `just keys`, makes the two keys this repo needs and locks the backup settings into it. This page says what that command does, what you will see, and what to do when it stops. "On the laptop" puts the secrets key where the laptop needs it. "Replacing a key" says what to do when one is lost or has leaked.
 
 ## What the keys are for
 
@@ -9,7 +9,7 @@ One command, `just keys`, makes the two keys this repo needs and locks the backu
 
 | Thing | The private part lives in | The public part lives in |
 |---|---|---|
-| Secrets key (an age key) | The password manager, in the note `os secrets key`. From Phase 5 also `~/.config/sops/age/keys.txt` on the laptop | `.sops.yaml` |
+| Secrets key (an age key) | The password manager, in the note `os secrets key`, and `~/.config/sops/age/keys.txt` on the laptop | `.sops.yaml` |
 | Image signing key and its passphrase | The password manager, in the note `os image signing key`, and the GitHub Environment `signing` | `rootfs/usr/share/pki/containers/os.pub` |
 | Backup settings: restic password, Google client and token, alert URL | `secrets/thinkpad.json`, locked to the secrets key | |
 
@@ -85,6 +85,23 @@ It refuses to make a new secrets key while `secrets/thinkpad.json` exists and `.
 
 If your clipboard is kept by a history tool, delete the two entries from its history afterwards.
 
+## On the laptop
+
+The laptop needs the secrets key once: after the first install, after a rebuild, and after the key was replaced. Until then its report says that the key is missing, and no alert leaves the laptop. In a terminal on the laptop:
+
+```sh
+/usr/libexec/os/place-keys
+```
+
+1. It asks for the key. Open the note `os secrets key` in the password manager, copy its text, paste it with Ctrl+Shift+V and press Enter. Nothing shows as you paste. The whole note will do: the command takes the line it needs.
+2. It checks the key against the public half that locks `secrets/thinkpad.json`. A wrong or shortened key is refused, and nothing changes. The right one is saved so that only your account can read it, and the secrets are unlocked at once.
+3. It then offers to make the three files that git needs and that a public repo cannot hold: your name and email address, an SSH key, and the list that says the key is yours. On a rebuild, press Enter instead, bring them back from the backup, and start the command again.
+4. If it made an SSH key, it shows the public half and has you give it to GitHub twice, once to sign in with and once to check signatures with.
+
+It is safe to run again: it leaves alone whatever is there, and it shows the SSH key's public half once more, in case you stopped before GitHub had it. If the key on the laptop no longer fits the secrets, it asks for the new one and keeps the old one beside it, as `keys.txt.before-` and the time. Delete that file once the laptop's report is quiet.
+
+If your clipboard is kept by a history tool, delete the key from its history afterwards.
+
 ## Changing one secret later
 
 This is by hand, since `just keys` only makes what is missing. `just keys-shell` opens a temporary shell that has the tools; its `/keys` folder is held in memory and is gone when you type `exit`. In that shell, paste the secrets key into memory, then set the value:
@@ -124,12 +141,13 @@ A new key protects only what is locked from then on. Every older version of `sec
 
 1. In the Google account's list of connected apps, remove the backup app's access. On Healthchecks, make a new check and delete the old one, which gives a new ping URL. If the key leaked, also give the Google client a new secret.
 2. Delete `.sops.yaml` and `secrets/thinkpad.json` together, and run `just keys`. It makes a new key and asks for the three things again.
+3. Commit both files. Once the laptop has started the image with them, run `/usr/libexec/os/place-keys` on it.
 
 **Once a backup exists,** `just keys` must not make the file afresh: it would invent a new restic password, which does not open the backup.
 
 1. While the laptop still works, it holds the key and the restic password. Add a new password to the backup there (`restic key add`), check that it opens the backup, and only then remove the old one (`restic key remove`).
 2. Lock the file to the new key with the new values, and commit it.
-3. Put the new key on the laptop, and check that a backup runs.
+3. Put the new key on the laptop with `/usr/libexec/os/place-keys`, once the laptop has the image with the newly locked file, and check that a backup runs.
 
 If the key and the laptop are both gone, the backup cannot be opened by anyone. That is why the password manager's copy matters.
 
