@@ -2,6 +2,7 @@
 Description=Tell the owner what is wrong with this laptop
 ConditionPathIsDirectory=/var/home/%u
 OnFailure=os-user-failed@%n.service
+OnSuccess=os-user-succeeded@%n.service
 StartLimitIntervalSec=0
 
 [Service]

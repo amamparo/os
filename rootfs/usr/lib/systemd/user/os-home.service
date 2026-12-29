@@ -4,7 +4,7 @@ Description=Apply the user environment that this system holds
 ConditionPathIsDirectory=/var/home/%u
 ConditionPathExists=!/var/lib/os/hold
 OnFailure=os-user-failed@%n.service
-OnSuccess=os-report-request.service
+OnSuccess=os-user-succeeded@%n.service os-report-request.service
 StartLimitIntervalSec=0
 
 [Service]

@@ -24,10 +24,13 @@
     "flatpak-managed-install"
     "flatpak-managed-install-timer"
     "nix-gc"
-  ] (_: { Unit.OnFailure = [ "os-user-failed@%n.service" ]; });
+  ] (_: {
+    Unit.OnFailure = [ "os-user-failed@%n.service" ];
+    Unit.OnSuccess = [ "os-user-succeeded@%n.service" ];
+  });
   assertions = lib.mapAttrsToList (name: service: {
-    assertion = service.Unit ? OnFailure;
-    message = "silent-failure: ${name}.service has no OnFailure";
+    assertion = service.Unit ? OnFailure && service.Unit ? OnSuccess;
+    message = "silent-failure: ${name}.service has no OnFailure, or no OnSuccess that ends the alarm";
   }) config.systemd.user.services;
 
   # The IDEs and Podman Desktop talk to Podman through this. The unit is the host's own.

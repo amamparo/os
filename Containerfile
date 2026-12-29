@@ -28,6 +28,9 @@ RUN glib-compile-schemas --strict rectangle@amamparo/schemas && \
     jq --exit-status '.version >= 75' blur-my-shell@aunetx/metadata.json > /dev/null
 WORKDIR /
 
+# /boot is mounted read-only here, so Fedora's note for the boot menu that a start went well fails every time.
+RUN systemctl --global disable grub-boot-success.timer
+
 # The one unit that applies an update by rebooting is Fedora's, and nothing may start it.
 RUN systemctl enable nix.mount nix-daemon.service os-update.timer fwupd-refresh.timer \
       os-health.path os-health.timer os-health-request.service \

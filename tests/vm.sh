@@ -185,6 +185,39 @@ EOF
 
 session() { systemctl --user --machine="$account@" "$@"; }
 
+# Has the session make a report now, and prints it.
+report_of_the_session() {
+  touch /run/os-report-asked
+  session start os-report-request.service
+  for _ in $(seq 60); do
+    made=$(find "/var/home/$account/.local/state/os/report.json" -newer /run/os-report-asked)
+    [ -z "$made" ] || break
+    sleep 1
+  done
+  # The report is written before it is shown, and showing it can still fail.
+  while [ "$(session is-active os-report.service)" = activating ]; do sleep 1; done
+  [ -z "$made" ] || cat "$made"
+}
+
+# GNOME clears the list of failed units when a session starts.
+failure_after_a_new_session() {
+  printf '[Unit]\nOnFailure=os-user-failed@%%n.service\nOnSuccess=os-user-succeeded@%%n.service\n[Service]\nType=oneshot\nExecStart=/usr/bin/test -e /run/os-probe\n' \
+    > /run/systemd/user/os-probe.service
+  session daemon-reload
+  session start os-probe.service
+  sleep 2
+  session reset-failed
+  report_now=$(report_of_the_session)
+  expect "a failure is still reported after the next sign-in" \
+    jq --null-input --exit-status "$report_now | any(.failures[]; startswith(\"os-probe.service has failed\"))"
+  touch /run/os-probe
+  session start os-probe.service
+  sleep 2
+  expect "a failure is forgotten once the unit has succeeded" sh -c "! test -e /var/home/$account/.local/state/os/failed/os-probe.service"
+  rm /run/os-probe /run/systemd/user/os-probe.service
+  session daemon-reload
+}
+
 # The account gets a session, in which the image's own units apply the user environment as they do on the laptop.
 # Only the apps are left out: they are gigabytes, and nothing in the image decides whether Flathub has them.
 user_environment() {
@@ -200,23 +233,15 @@ user_environment() {
     done
     expect "the session applies the user environment" session start --wait os-home.service
   fi
+  [ "$mode" = laptop ] || failure_after_a_new_session
   expect_as_user "the user environment of this system is the one applied" \
     '/usr/libexec/os/home needed; [ $? = 1 ]'
   expect_as_user "a terminal's shell starts, with its theme and tools" \
     ".nix-profile/bin/zsh -ic '[ \$ZSH_THEME = robbyrussell ] && alias vi && whence -p bat claude herdr just mise nvim zoxide'"
   expect_output "a desktop setting is the repo's" "'Moonfly'" runuser --login "$account" --command \
     "dconf read /org/gnome/Ptyxis/Profiles/\$(dconf read /org/gnome/Ptyxis/default-profile-uuid | tr -d \\')/palette"
-  touch /run/os-report-asked
-  session start os-report-request.service
-  reported=
-  for _ in $(seq 60); do
-    reported=$(find "/var/home/$account/.local/state/os/report.json" -newer /run/os-report-asked)
-    [ -z "$reported" ] || break
-    sleep 1
-  done
-  expect "the session reports on the laptop" jq --exit-status .time "$reported"
-  # The report is written before it is shown, and showing it can still fail.
-  while [ "$(session is-active os-report.service)" = activating ]; do sleep 1; done
+  report_now=$(report_of_the_session)
+  expect "the session reports on the laptop" jq --null-input --exit-status "$report_now | .time"
   # A VM's session has no desktop to show a report on.
   if failures=$(session list-units --failed --plain --no-legend) && {
     [ -z "$failures" ] ||

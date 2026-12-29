@@ -1,0 +1,8 @@
+[Unit]
+Description=Forget that %i failed
+OnFailure=os-user-failed@%n.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/rm -f %S/os/failed/%i

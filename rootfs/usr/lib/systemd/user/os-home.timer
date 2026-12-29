@@ -1,10 +1,13 @@
 [Unit]
 Description=Apply a new user environment soon after signing in, and try again every hour
 ConditionPathIsDirectory=/var/home/%u
+# Signing out ends what is running, and signing in again soon after keeps the same user manager. The timer therefore
+# starts anew with every session.
+PartOf=graphical-session.target
 
 [Timer]
-OnStartupSec=10s
+OnActiveSec=10s
 OnCalendar=hourly
 
 [Install]
-WantedBy=timers.target
+WantedBy=timers.target graphical-session.target

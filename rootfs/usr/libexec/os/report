@@ -31,8 +31,18 @@ host() {
 units() {
   if failed=$(systemctl --user list-units --failed --output=json) && [ -n "$failed" ] &&
     failed=$(printf '%s' "$failed" | jq --raw-output '.[].unit'); then
-    for unit in $failed; do
-      failure "$unit has failed. Its log: journalctl --user --boot --unit $unit"
+    for unit in "$state/failed"/*; do
+      [ -e "$unit" ] || continue
+      unit=${unit##*/}
+      case $(systemctl --user is-active "$unit") in
+        # It may still succeed.
+        active | activating) ;;
+        *) failed="$failed
+$unit" ;;
+      esac
+    done
+    for unit in $(printf '%s\n' "$failed" | sort -u); do
+      failure "$unit has failed. Its log: journalctl --user --unit $unit"
     done
   else
     failure "The list of the session's failed units could not be read"

@@ -33,12 +33,19 @@ in
     };
   };
   systemd.user.timers.flatpak-managed-install = {
-    Unit.Description = "Install the declared apps that are missing";
+    Unit = {
+      Description = "Install the declared apps that are missing";
+      # As os-home.timer: signing out ends an installation, and the next session goes on with it.
+      PartOf = [ "graphical-session.target" ];
+    };
     Timer = {
-      OnStartupSec = "1min";
+      OnActiveSec = "1min";
       OnCalendar = "hourly";
     };
-    Install.WantedBy = [ "timers.target" ];
+    Install.WantedBy = [
+      "timers.target"
+      "graphical-session.target"
+    ];
   };
   systemd.user.services.flatpak-managed-install-timer.Service = {
     ExecCondition = whenOnline;

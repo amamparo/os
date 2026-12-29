@@ -4,6 +4,9 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
+# GNOME clears systemd's list of failed units whenever a session starts, so the report reads this one as well.
+StateDirectory=os/failed
+ExecStart=/usr/bin/touch %S/os/failed/%i
 ExecStart=/usr/bin/logger --priority user.err --tag os "%i failed. Its log: journalctl --user --boot --unit %i"
 # A report that fails must not ask for the next one.
 ExecStart=/usr/bin/sh -c 'case %i in os-report.service | os-report.path) ;; *) touch %t/os-report.request ;; esac'

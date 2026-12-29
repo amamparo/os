@@ -59,6 +59,7 @@ case "$tool $*" in
   'systemctl list-units --failed --output=json') says failed-units ;;
   'systemctl --user list-units --failed --output=json') says user-failed-units ;;
   # It waits until the session has started, and exits 1 for one with a failed unit.
+  'systemctl --user is-active '*) says "state-of-$3" ;;
   'systemctl --user is-system-running --wait')
     did "$@"
     echo degraded
@@ -1204,11 +1205,11 @@ report_failures() {
   wrong='failures: a
 failures: b
 failures: c
-failures: x.service has failed. Its log: journalctl --user --boot --unit x.service'
+failures: x.service has failed. Its log: journalctl --user --unit x.service'
   shown='notify-send --urgency critical Something is wrong with this laptop a
 b
 c
-x.service has failed. Its log: journalctl --user --boot --unit x.service
+x.service has failed. Its log: journalctl --user --unit x.service
 Everything: /usr/libexec/os/status'
   tells "$wrong" "$shown"
   tells "$wrong" ''
@@ -1220,6 +1221,21 @@ Everything: /usr/libexec/os/status'
   checked '{failures: ["a", "b", "c"]}'
   says user-failed-units '[{"unit":"x.service"}]'
   tells "$wrong" "$shown"
+}
+
+report_failure_that_gnome_cleared() {
+  with_a_session a-new-session
+  mkdir "$state/failed"
+  touch "$state/failed/x.service"
+  says state-of-x.service activating
+  tells '' ''
+  says state-of-x.service inactive
+  runs report
+  same "the failures" "x.service has failed. Its log: journalctl --user --unit x.service" \
+    "$(jq --raw-output '.failures[]' "$state/report.json")"
+  says user-failed-units '[{"unit":"x.service"}]'
+  runs report
+  same "the number of failures" 1 "$(jq '.failures | length' "$state/report.json")"
 }
 
 report_drift_once() {
