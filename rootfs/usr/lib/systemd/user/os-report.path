@@ -1,0 +1,11 @@
+[Unit]
+Description=Report to the owner when asked to, and whenever the host has been checked
+ConditionPathIsDirectory=/var/home/%u
+OnFailure=os-user-failed@%n.service
+
+[Path]
+PathExists=%t/os-report.request
+PathChanged=/run/os/health.json
+
+[Install]
+WantedBy=paths.target

@@ -1,0 +1,12 @@
+[Unit]
+Description=Tell the owner what is wrong with this laptop
+ConditionPathIsDirectory=/var/home/%u
+OnFailure=os-user-failed@%n.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+# The request goes first, so that one made during this run gets a run of its own.
+ExecStartPre=/usr/bin/rm -f %t/os-report.request
+ExecStart=/usr/libexec/os/report
+TimeoutStartSec=5min

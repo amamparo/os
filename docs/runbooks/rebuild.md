@@ -1,6 +1,6 @@
 # Rebuilding the laptop from nothing
 
-**First draft, written 2026-12-28.** Only step 1 can be done today. Steps 2 to 4 describe what Phases 5 and 7 of [the plan](../plan.md) will build, and Phase 8 proves the whole page by wiping the laptop and following it.
+**First draft, written 2026-12-28.** Steps 1 and 3 can be done today. Steps 2 and 4 describe what Phases 5 and 7 of [the plan](../plan.md) will build, and Phase 8 proves the whole page by wiping the laptop and following it.
 
 ## What you need
 
@@ -18,9 +18,9 @@ Follow [install.md](install.md) from its start to its end. The newest installer 
 
 The key goes from the password manager into `~/.config/sops/age/keys.txt`, readable by you alone. It opens the settings that reach the backup. Phase 5 makes this one guided command.
 
-## 3. Let the apps and settings arrive (from Phase 5)
+## 3. Let the apps and settings arrive
 
-Sign out and in again. The laptop applies the tools, settings and apps that the repo declares. They come over the network, so the apps appear some minutes later.
+Nothing to do but wait. Soon after you sign in, the laptop applies the tools and settings that the repo declares, which takes about ten minutes the first time. The apps come after that, over the network. Then sign out and in again, so that every setting is in use.
 
 ## 4. Bring your files back (from Phase 7)
 
@@ -33,7 +33,7 @@ None of these is in the repo or in the backup:
 - Wi-Fi networks and their passwords
 - Fingerprints
 - Bluetooth pairings
-- The Tailscale sign-in
+- The Tailscale sign-in: `sudo tailscale up`
 - Secure Boot in the firmware, which must be on
 
 ## 6. Check it

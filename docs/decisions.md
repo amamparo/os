@@ -8,7 +8,7 @@ What has been decided, by whom, and the limits accepted with it. `TODO.md` holds
 |---|---|
 | User, host | `aaron`, `thinkpad` |
 | Laptop contents | Nothing on it needs keeping, so wiping is fine. Each destructive step is still shown and confirmed first |
-| Software list | Names only, taken once from `fedora-init`. No config or method ported |
+| Software and settings | The apps and settings of `fedora-init`, replicated as far as they fit this repo's design and rules, decided on 2026-12-28. What does not fit is left out. Before that the decision was names only |
 | Old hardware fixes | Symptoms list only: known problems are test items in [hardware.md](hardware.md), and fixes are written from scratch |
 | Device trial | Skipped, decided during Phase 3 on 2026-12-26: the owner accepts the risk that a must-have turns out not to work on image-based Fedora only after the build. The hardware checklist runs once, on the finished image |
 | Install | One shot, decided during Phase 3 on 2026-12-26: the laptop is installed straight from this repo's signed image, with no stock Silverblue install and no first switch. The owner chose this knowing the session's estimate of about a day of new work for it |
@@ -20,16 +20,21 @@ What has been decided, by whom, and the limits accepted with it. `TODO.md` holds
 | Firmware | Notify only. The owner applies it |
 | Disk unlock | LUKS passphrase at boot, no TPM enrolment. Kept on 2026-12-27, after the install: the owner weighed unlock by the TPM, which would let anyone holding the laptop reach the sign-in screen, and chose to go on typing the passphrase |
 | Release upgrades | Automatic, decided 2026-12-27. A scheduled action builds the next Fedora release on the side from the day it exists, and moves the repo to it once the matching nixpkgs release exists too and the pair has passed the whole gate four weeks in a row. The laptop says that the next restart is a release upgrade, and keeps the last system of the old release pinned. The owner accepts that nobody tries a new release on this hardware before it lands, with rollback as the net. Built after the rollback proofs ([plan.md](plan.md), Phase 6a) |
-| herdr, Claude Desktop | Decided at build, after asking the owner |
+| Window snapping | The owner's own extension from `fedora-init` comes along, decided on 2026-12-28: Super+Alt+arrows, cycling through 1/2, 2/3 and 1/3. It ships in the image, so it rolls back with the GNOME Shell it must match. It had never run on GNOME 51, and CI does not test the desktop, so its first proof is on the laptop |
+| Terminal | Fedora's own (Ptyxis) with the Moonfly colours, starting zsh, decided on 2026-12-28. Ghostty would have needed a third-party repository in the image |
+| Browser | Brave only, decided on 2026-12-28. Firefox leaves the image once Brave has arrived and works on the laptop. The owner accepts that there is then no spare browser if the Brave Flatpak breaks |
+| herdr | Both the terminal program, from nixpkgs, and the desktop app, decided on 2026-12-28. The app is on neither Flathub nor nixpkgs, so the maker's build in the home directory is an exception to the rule that apps are Flatpaks. Its daily usage report is switched off |
+| Claude Desktop | The unofficial repackaging of Anthropic's Debian package, from its volunteer's repository, built into the image, decided on 2026-12-28. An exception to the rule that host software comes only from Fedora. The owner accepts that this repository is trusted as root, and that the daily build fails and no update arrives while it is broken |
 
 ### Exceptions to TODO.md's `fedora-init` rule
 
-`TODO.md` says not to read, port from or model anything on `fedora-init`. The owner granted two exceptions. Both have been used and are closed:
+`TODO.md` says not to read, port from or model anything on `fedora-init`. The owner granted three exceptions. The first two have been used and are closed:
 
 1. **Names only.** It was read once to list which apps, tools and host packages it installs. The result is the software manifest in [plan.md](plan.md).
 2. **Symptoms list.** Hardware problems it had already diagnosed on this machine are recorded in [hardware.md](hardware.md) as test items, with no code or config.
+3. **Apps and settings** (2026-12-28, for Phase 5). It may be read for which apps it installs and how it sets them up, so that Phase 5 can bring the same result here, built the way this repo builds things. Its method is not ported: no Ansible, no installers, no root changes from the user layer. Where the two repos disagree, this one's rules win. The exception ends with Phase 5.
 
-The rule stands for everything else. Do not open `fedora-init` again.
+The rule stands for everything else.
 
 ## Design decisions
 
@@ -48,6 +53,9 @@ Made during planning, where the owner asked for a recommendation or `TODO.md` le
 - **What the host report calls a failure** (2026-12-28). A failure is something wrong, or a fact that could not be read. A new kind of SELinux denial, waiting firmware, a hold and an update that is ready are notices: they are shown and raise no alarm. The time limits are in `rootfs/usr/libexec/os/health`.
 - **Snapshots are readable by root only** (2026-12-28), so bringing something back goes through `sudo`. Any program the owner runs could otherwise read what the owner has deleted.
 - **Rollback never swaps the home directory.** State restore is a selective copy out of a read-only snapshot, with the live copy moved aside first, so documents and recent work cannot be discarded.
+- **What the owner tries out stays** (2026-12-28). `just home-try` applies a checkout, and the hourly unit leaves it alone until a system with another environment starts. It would otherwise undo every try within the hour.
+- **The default browser is declared where a choice in GNOME Settings still wins** (2026-12-28): in `~/.local/share/applications/mimeapps.list`, which comes after the file that Settings writes.
+- **The wallpaper is a file in the repo** (2026-12-28), because Fedora 45's picture of the same name is a newer one. Its licence, CC BY-SA 3.0, allows that.
 - **Defaults where hands-off and rollback depth trade:** Flatpaks auto-update unpinned, so going back to an old app version is best effort (Flathub prunes old builds); snapshots hourly, kept 24 hourly, 7 daily, 4 weekly; restic keeps 7 daily, 4 weekly, 12 monthly; two OS deployments locally plus one pinned known-good.
 
 ## Accepted limits

@@ -4,11 +4,12 @@
 # With "installer", the VM was installed by the USB installer, and what only that leaves is checked too.
 # Usage: vm.sh laptop. The owner runs it with sudo on the laptop the stick installed. It checks what the
 # installer's VM is checked for, as the owner's own account, and it adds, stops and installs nothing.
+# A VM gets an account of the owner's name, because the user environment in the image is for that one.
 set -u
 
 report=/run/os-laptop-check.txt
 mode=vm
-account=probe
+account=aaron
 failed=0
 
 fail() {
@@ -182,6 +183,54 @@ EOF
   ls -Zd /var/nix /nix /nix/store /nix/var/nix/daemon-socket
 }
 
+session() { systemctl --user --machine="$account@" "$@"; }
+
+# The account gets a session, in which the image's own units apply the user environment as they do on the laptop.
+# Only the apps are left out: they are gigabytes, and nothing in the image decides whether Flathub has them.
+user_environment() {
+  if [ "$mode" != laptop ]; then
+    for unit in flatpak-managed-install flatpak-managed-install-timer; do
+      mkdir --parents "/run/systemd/user/$unit.service.d"
+      printf '[Service]\nExecStart=\nExecStart=/usr/bin/true\n' > "/run/systemd/user/$unit.service.d/test.conf"
+    done
+    expect "the account gets a session" loginctl enable-linger "$account"
+    for _ in $(seq 60); do
+      ! session is-active --quiet timers.target || break
+      sleep 1
+    done
+    expect "the session applies the user environment" session start --wait os-home.service
+  fi
+  expect_as_user "the user environment of this system is the one applied" \
+    '/usr/libexec/os/home needed; [ $? = 1 ]'
+  expect_as_user "a terminal's shell starts, with its theme and tools" \
+    ".nix-profile/bin/zsh -ic '[ \$ZSH_THEME = robbyrussell ] && alias vi && whence -p bat claude herdr just mise nvim zoxide'"
+  expect_output "a desktop setting is the repo's" "'Moonfly'" runuser --login "$account" --command \
+    "dconf read /org/gnome/Ptyxis/Profiles/\$(dconf read /org/gnome/Ptyxis/default-profile-uuid | tr -d \\')/palette"
+  touch /run/os-report-asked
+  session start os-report-request.service
+  reported=
+  for _ in $(seq 60); do
+    reported=$(find "/var/home/$account/.local/state/os/report.json" -newer /run/os-report-asked)
+    [ -z "$reported" ] || break
+    sleep 1
+  done
+  expect "the session reports on the laptop" jq --exit-status .time "$reported"
+  # The report is written before it is shown, and showing it can still fail.
+  while [ "$(session is-active os-report.service)" = activating ]; do sleep 1; done
+  # A VM's session has no desktop to show a report on.
+  if failures=$(session list-units --failed --plain --no-legend) && {
+    [ -z "$failures" ] ||
+      { [ "$(echo "$failures" | cut -d' ' -f1)" = os-report.service ] && systemd-detect-virt --vm --quiet; }
+  }; then
+    echo "ok   nothing in the session has failed"
+  else
+    fail "nothing in the session has failed: ${failures:-it could not be asked}"
+  fi
+  session --no-pager status os-home.service
+  session --no-pager list-timers
+  du --summarize --human-readable /var/nix
+}
+
 refuses() {
   if output=$(skopeo copy "docker://ghcr.io/amamparo/os:$1" dir:/var/tmp/refused 2>&1); then
     fail "the installed system refuses $1"
@@ -265,6 +314,7 @@ checks() {
   updates
   [ "$mode" = laptop ] || holds
   nix_as_a_user "$1"
+  user_environment
   snapshots
   selinux_denials
 }
@@ -291,6 +341,10 @@ laptop() {
   # bootc answers one caller at a time, and the laptop looks for an update four times a day.
   while [ "$(systemctl is-active os-update.service)" = activating ]; do
     echo "The laptop is fetching an update. This waits until it has, which can take a while. Ctrl-C stops the check."
+    sleep 30
+  done
+  while session is-active --quiet os-home.service; do
+    echo "The laptop is applying its user environment. This waits until it has, which can take a while. Ctrl-C stops the check."
     sleep 30
   done
   {

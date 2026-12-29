@@ -1,0 +1,9 @@
+#!/bin/sh
+# Waits up to a minute for the internet, and exits 0 once it is there. For the units of the owner's session.
+# Without "check", which NetworkManager refuses to a session that does not sit at the laptop's own screen.
+for _ in $(seq 20); do
+  [ "$(nmcli networking connectivity)" != full ] || exit 0
+  sleep 3
+done
+echo "There is no internet. The next run tries again."
+exit 1

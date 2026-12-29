@@ -13,7 +13,7 @@ Updated when a session ends. One phase per session.
 | 2. Repo, local check, keys | Done 2026-12-26: docs, public GitHub repo, `just check` with its fixtures, hooks, minimal locked flake, `just keys` with its rehearsal and runbook, the `main` ruleset, the `signing` environment, and the keys and secrets the owner made with `just keys` |
 | 3. Minimal image, pipeline, laptop installed | Done 2026-12-28, and the go/no-go is a go. Steps 1 and 2 done 2026-12-26. Step 3: the third run was green ([run](https://github.com/amamparo/os/actions/runs/52023784116)): the VM half of the go/no-go passed (Nix under enforcing SELinux, no denial beyond Fedora's own), both fixtures were refused, the image was signed and read back under its own policy, `stable` moved, and the package is public. Two earlier runs failed, opened the issue and left nothing published, and the owner confirmed the issue's email arrived. A deliberately failing commit ([run](https://github.com/amamparo/os/actions/runs/52030020713)) published nothing, left `stable` on the same digest and opened the issue. The first daily run was green on 2026-12-27 ([run](https://github.com/amamparo/os/actions/runs/52098169643)): GitHub started it about seven hours after its 04:00 UTC slot, and it committed the new base and passed. Steps 4 to 6 became a one-shot install from a USB stick on 2026-12-26. Step 4 done 2026-12-27: the installer's rehearsal was green on its second run ([run](https://github.com/amamparo/os/actions/runs/52049135745)). With Secure Boot on, it installed `stable` onto an encrypted disk, booted it with no failed unit, found the three subvolumes, saw the installed system follow the signed image and refuse both fixtures under `/usr/share` alone, found GNOME's first-boot setup waiting, and saw the installer itself refuse both fixtures. The first run failed on a `/` line the installer writes into `/etc/fstab` and on a leftover ostree remote; the kickstart now removes both. Written and rehearsed on the Mac: `just stick`. Added 2026-12-27, since the owner has no network cable: the installer's Wi-Fi step (`installer/network.sh`), which the `network` check rehearses with stand-ins. Its rehearsal on GitHub was green on its first run ([run](https://github.com/amamparo/os/actions/runs/52134210277)): the installer joined the simulated network after one wrong password and installed `stable` over it, the installed system held neither password and no Wi-Fi profile, and a VM with no network asked for Wi-Fi and left its disk as it was. Step 5 done 2026-12-27. `just stick` wrote the installer to the owner's stick, once it had learned to take a USB disk bigger than 130 GB after its size is typed: the stick is 1 TB, and the script had skipped it without a word. On the laptop, Secure Boot was off in the firmware and the owner turned it on. The installer then started from the stick, joined the owner's Wi-Fi through the laptop's own card, installed `stable` and turned the laptop off. The first start took the passphrase and reached the desktop through GNOME's first-boot setup. Step 6 done 2026-12-28: the check in [hardware.md](hardware.md), which the installer's rehearsal had passed first ([run](https://github.com/amamparo/os/actions/runs/52147623868)), passed on the laptop after a restart. The device half of the go/no-go holds: Nix builds in its sandbox under enforcing SELinux, the laptop follows the signed image and refuses both fixtures. The owner accepted the SELinux limit in [decisions.md](decisions.md) the same day: go |
 | 4. Health, drift, snapshots, holds | Done 2026-12-28. The pipeline's VM and the installer's rehearsal, with Secure Boot and encryption on, pass every part under enforcing SELinux ([run](https://github.com/amamparo/os/actions/runs/52400832759)), and a rollback went through a real restart in a VM on the Mac. The laptop passes the whole check in [hardware.md](hardware.md). Its first run named two firewall files that its installer had left, which the owner deleted, and a file that `known-drift` did not list yet. Not done on the laptop: a rollback and a restore, which are Phase 6 |
-| 5. User layer and workload | Not started |
+| 5. User layer and workload | In progress. The first slice is written and not yet published: the units that apply the user environment and report to the desktop, the shell and command-line tools, the GNOME settings and extensions, Tailscale, and the plain Flatpaks. Still to come: the secrets key on the laptop, and with it the ping to Healthchecks and the backup's unit; the owner's half of the drift report (apps and settings that the repo does not know); the private files that git needs; REAPER and its audio settings, Neovim's configuration, the IDEs, the two exceptions the owner made on 2026-12-28 (herdr's desktop app, Claude Desktop), the built-in panel's mode, and the hardware checklist. Firefox leaves once Brave has been seen to work |
 | 6. Proofs | Not started |
 | 6a. Automatic release upgrades | Not started. Decided by the owner on 2026-12-27 |
 | 7. Backup and restore drill | Not started |
@@ -105,12 +105,12 @@ docs/                 plan.md, decisions.md, hardware.md, research-2026-12.md, p
 ### Layer 2: user environment
 
 - Home Manager `release-26.11` on `nixos-26.11`, `targets.genericLinux.enable` (never its GPU option: it needs sudo and creates undeclared root state). The flake exposes the pinned `home-manager` CLI and `checks.x86_64-linux.home`, so `nix flake check` is the gate. A lock that does not match `flake.nix` fails the check; nothing re-resolves it at run time.
-- **Delivery:** a user unit shipped in the image, `os-home`, runs at login: if `/usr/share/os/REVISION` differs from the last applied stamp and no hold exists, it runs `nix run /usr/share/os#home-manager -- switch --flake /usr/share/os#%u`. It retries hourly; a mismatch that lasts a day while online counts as a failure.
-- **Apps:** nix-flatpak, user scope, Flathub remote, daily auto-update, `uninstallUnmanaged = false`. GNOME Software's `download-updates` is set false so there is one Flatpak updater.
+- **Delivery:** the image holds the flake in `/usr/share/os/flake`. A user unit shipped with it, `os-home`, runs soon after signing in and every hour: if the hash of that directory is not the one applied last, and no hold exists, it has the flake's own Home Manager apply it. An environment that waits for over a day is a failure, however often the laptop was turned off meanwhile. What stood in the way of a declared file is kept beside it.
+- **Apps:** nix-flatpak, user scope, Flathub remote, daily auto-update, `uninstallUnmanaged = false`. An hourly timer installs a declared app that is missing, and no unit restarts itself, because one that waits for its next try does not count as failed. Apps that have not been updated for over 5 days are a failure. GNOME Software's `download-updates` is set false so there is one Flatpak updater.
 - **Settings:** `dconf.settings` with explicit keys. Login shell stays the host's bash; the terminal starts zsh from Nix.
 - **Editor tooling:** language servers and parsers come from nixpkgs and plugin versions from a committed lock file, so nothing downloads itself outside a generation.
 - **Secrets:** sops-nix with `sops.age.keyFile = ~/.config/sops/age/keys.txt`; a sops template renders the backup environment file.
-- **Retention:** `nix.gc.automatic` with default options (unreachable paths only) and `services.home-manager.autoExpire` at 90 days, so garbage collection cannot eat rollback depth.
+- **Retention:** `nix.gc` runs weekly with `--delete-older-than 90d`, which is how far back a rollback of this layer goes. Home Manager's own expiry is not used: it leaves the generations of the Nix profile that hold the packages, so nothing would ever be freed.
 - **Not committed (public repo):** git identity, SSH host lists, anything work-specific. They live in untracked include files in your home and return with the backup.
 - **Trap, sandbox:** a Home Manager file is a symlink into `/nix/store`, which a Flatpak sandbox cannot see. Declared config for a Flatpak app needs a per-app read-only `/nix/store` override or a real file written at activation.
 - **Trap, files apps rewrite** (DAW, editor, IDE and Claude Code settings): never a store symlink. They are seeded once or merged at activation, and their live state is covered by snapshots.
@@ -122,7 +122,7 @@ Triggers: push to `main`, daily 04:00 UTC, manual dispatch (with a `bump` and a 
 1. **Bump (the daily run, or a manual run with `bump`; skipped while `HOLD` is committed; also whenever `base.lock` is missing or names another Fedora release than the Containerfile):** copy the current Fedora base into `ghcr.io/amamparo/os:base-<version>`, write `base.lock`, run `nix flake update`, commit locally. Fail if the upstream base or the locked nixpkgs is more than 10 days old, so a release that stopped receiving updates cannot hide behind fresh build dates.
 2. `just check`, then `nix flake check` (builds the Home Manager activation package).
 3. `podman build`, including lint and the image assertions.
-4. **VM test** on a deployed, labelled root: a disk-installed VM from `bcvk libvirt run`, running `tests/vm.sh`. Assert in this order: SELinux enforcing; read-only root; no unexpected failed units; `/nix` mounted and the daemon answering; user `aaron` created and exactly the `os-home` command run against the real config (Flatpak install and backup timer masked; the only failed unit allowed is the keyless sops unit); no SELinux denial other than the ones Fedora's base causes by itself, which `rootfs/usr/share/os/known-denials` lists.
+4. **VM test** on a deployed, labelled root: a disk-installed VM from `bcvk libvirt run`, running `tests/vm.sh`. Assert in this order: SELinux enforcing; read-only root; no unexpected failed units; `/nix` mounted and the daemon answering; user `aaron` created and given a session, in which the image's own `os-home` unit applies the real config (the two Flatpak units run nothing; the only failed unit allowed is `os-report`, because the VM has no desktop to show a report on); no SELinux denial other than the ones Fedora's base causes by itself, which `rootfs/usr/share/os/known-denials` lists.
 5. Push the bump commit (fast-forward only; a bot push starts no second run).
 6. Before anything is signed, a container of the image itself must refuse the two fixture tags (`test-unsigned`, `test-foreign-key`), each for its own reason, reading them without signing in as the laptop does: its own `policy.json`, registries.d entry, key and skopeo decide. Then sign and push with `podman push --sign-by-sigstore-private-key` to a unique tag `YYYYMMDD.<run>-<sha7>`, never overwritten, labelled with git revision and base digest, and read that image back the same way. Only then move `stable` with `skopeo copy --preserve-digests`: always on a push or the daily run, on a manual run only with `promote`.
 7. On failure (a run that ran out of time included), or while `HOLD` exists: open or update a GitHub issue, which emails you. A run that moves `stable` closes it.
@@ -170,7 +170,7 @@ Worst case from a Fedora update to "staged on the laptop" is about two days. The
 | Something on the host (driver, daemon, system package) | Edit `Containerfile` or `rootfs/`, push; CI takes 20 to 35 minutes, `os-update` stages it | yes |
 | To try something once | `nix shell nixpkgs#thing` or a toolbox; nothing to clean up | no |
 
-After `just home-try` the report shows the user layer as "ahead of the image" until you boot an image built from the same commit. It becomes drift only if the checkout stays dirty or unpushed for more than a day.
+After `just home-try` the report says that the user environment came from a checkout, until you start an image with another one. After a day that notice becomes drift.
 
 ### Telling you
 
@@ -186,7 +186,7 @@ After `just home-try` the report shows the user layer as "ahead of the image" un
 | OS, boots but broken | `just os-rollback`: asks which of the two installed systems should start, sets the hold, `bootc rollback`, you reboot | by cause, below | previous deployment |
 | OS, does not boot | pick the previous entry in the GRUB menu, then `just os-rollback` and choose the running system: until then the broken one is still the next to start | by cause, below | previous deployment |
 | OS, further back | `bootc switch --enforce-container-sigpolicy …:<tag>`, later back to `stable` | by cause, below | any tag ever published |
-| Tools, dotfiles, settings | `just home-rollback`: sets the hold, `home-manager switch --rollback` | by cause, below | generations expire after 90 days |
+| Tools, dotfiles, settings | `just home-rollback`: sets the hold, `home-manager switch --rollback`. Apps that the older environment does not declare are uninstalled, and their data stays | by cause, below. The older environment stays until a system with another one starts | generations expire after 90 days |
 | App version | `flatpak update --user --commit=…` plus `flatpak mask` | pin `commit=` in the repo | best effort: Flathub prunes |
 | App settings and state | `just restore-app <id> <snapshot>`: reflink-copies from the snapshot, then moves the live directory aside to `~/.var/app-before-restore` and never deletes it | restic restore into a side directory | snapshot and restic retention |
 | Firmware, bootloader | none | none | accepted |
@@ -217,26 +217,34 @@ After an OS rollback `/etc` reverts to that deployment's copy and `/var` (home, 
 
 `just check`: one command on the Mac, the laptop and CI, tools run from pinned containers (docker or podman). hadolint, shellcheck, actionlint, JSON/TOML/YAML validity, `nix flake check --no-build --all-systems`, script unit tests against fixtures, gitleaks, and the repo rules: no `--apply` in any unit; every repo-owned unit triggers the report on failure; no `pull_request` trigger; `matchRepository` present in the policy; every file under `secrets/` is sops-encrypted; the kickstart gives the installer the image's policy and key, installs only the signed image, and holds no passphrase, password or key; lock files in step with their sources. A pre-push hook runs it. Green means safe to push; only CI's gate decides what reaches the laptop. On the Mac the whole check takes under a minute, most of it Nix fetching its inputs. `AGENTS.md` says how checks and their fixtures are laid out. `just build` on the laptop (podman build with `bootc container lint`) is the deeper local check.
 
-## Software manifest (names only, from `fedora-init` on GitHub at 2026-11-08; prune on review)
+## Software manifest
 
-Availability checked 2026-12-26 against Flathub and Fedora 45's package index.
+Corrected on 2026-12-28 against the apps and settings of `fedora-init`, and against what Flathub, nixpkgs 26.11 and Fedora 45 carry that day ([research](research-2026-12.md), "Phase 5"). **In** means that the code is in the repo. The status table says what has reached the laptop.
 
-| Name | Home | Why there |
+| Name | Home | State and settings |
 |---|---|---|
-| Brave, GIMP, Steam, qpwgraph, Extension Manager, Podman Desktop | Flatpak | GUI apps, all on Flathub |
-| REAPER | Flatpak, if it passes the hardware checklist in Phase 5 | The Flathub build is community-packaged. If plugins or latency fail in the sandbox: the vendor build in your home (self-updating, so listed as drift) or dropped, your call |
-| IntelliJ IDEA, VS Code | Flatpak, if they pass the hardware checklist in Phase 5 | Must reach the host shell, Nix tools and Podman from the sandbox. Fallback is asked about: each needs a vendor repo in the image build |
-| Ghostty | Decided in Phase 5 | Not on Flathub and not in Fedora 45. Either a third-party (COPR) repo in the image build, or the stock terminal |
-| Claude Desktop, herdr (app and CLI) | Decided at build | I look up what exists and ask you first |
-| Claude Code | Home Manager | From nixpkgs, so the repo decides its version |
-| bat, btop, eza, fd, fzf, gitleaks, jq, just, ripgrep, uv, vim, yq, zoxide, git-delta, lazygit, gh, AWS CLI, mise, podman-tui, zsh, git, Neovim with its language servers, Clojure CLI with a JDK | Home Manager | CLI tools. mise's global tools are declared with exact versions |
-| Tailscale, snapper, `steam-devices` if a controller needs it | Image | Fedora's own packages: a host daemon, a root btrfs tool, udev rules |
-| GNOME extensions: AppIndicator, no-overview | Image RPM | Packaged by Fedora 45, versioned with GNOME Shell |
-| GNOME extensions: Blur my Shell, window snapping | Held back | Blur my Shell is v73 in Fedora 45 and stalls login below v75: added when Fedora ships v75 or later. Window snapping is not packaged: asked about first |
-| Fingerprint login, PipeWire JACK and `pw-*` tools | Base | In Silverblue 45 by manifest; add only what the device test shows missing |
-| RPM Fusion codecs and Intel driver, TLP, btrfs-assistant | Not added | Flatpaks carry codecs; the base ships power management; a root GUI on the host is against the Flatpak rule. Add only if a device test fails or you ask |
+| bat, btop, eza, fd, fzf, gitleaks, herdr, jq, just, lazygit, podman-tui, ripgrep, uv, vim, yq (the Go one), zoxide, gh, AWS CLI, Claude Code, Clojure CLI on JDK 25 | Home Manager | In. No settings of their own |
+| zsh with oh-my-zsh | Home Manager | In. Theme `robbyrussell`, plugin `git`, the keys of fzf, `vi` and `vim` open Neovim, `docker` is Podman. The login shell stays bash |
+| herdr's desktop app, with the `herdr-core` it needs | The maker's build in the home directory, an exception the owner made ([decisions.md](decisions.md)) | Next. Its usage report is switched off |
+| mise | Home Manager | In. The owner's global tools and versions were never saved, so they are declared once the owner has chosen them again |
+| git, git-delta | Home Manager | In. Signing with the SSH key. No commit works until three private files exist: `~/.config/git/identity` (name and email address), `~/.config/git/allowed_signers` and `~/.ssh/id_ed25519` |
+| Neovim with LazyVim | Home Manager | Neovim is in, without its configuration. Next: language servers and parsers from nixpkgs, plugin versions from a committed lock |
+| Brave, Extension Manager, GIMP, Podman Desktop, qpwgraph, Steam | Flatpak | In. Brave is the default browser. `steam-devices` goes in the image only if a controller needs it |
+| VS Code, IntelliJ IDEA | Flatpak, if they pass the hardware checklist | Next. Each needs overrides to reach Podman and the host's shell |
+| REAPER with SWS, ReaPack, the Reapertips theme and its settings | Flatpak, if it passes the hardware checklist | Next. On 2026-12-28 ReaPack could not load in the Flathub build, which lacks a library it needs |
+| Tailscale, snapper | Image | In. Fedora's own packages. The owner signs in to Tailscale once |
+| GNOME extensions: AppIndicator, Blur my Shell, No overview | Image | In. Fedora's own packages. The build fails if one does not name the image's GNOME, or if Blur my Shell is older than 75 |
+| GNOME extension: window snapping | Image | In. The owner's own, under `rootfs/usr/share/gnome-shell/extensions` |
+| Desktop settings: dark style, wallpaper, window buttons, touchpad, keys, empty dash | Home Manager | In: `home/desktop.nix`. Fifteen settings the owner used to tune by hand were never saved. They are set once on the laptop and then declared |
+| Terminal: Ptyxis | Base | In. Moonfly colours, starts zsh |
+| Built-in panel at 1680x1050, 100% scale, variable refresh | Home Manager | Next. The mode's exact name is read on the laptop first. `monitors.xml` holds the panel's serial number and is never committed |
+| Audio: 128 frames for REAPER, the Pro Audio profile of the interface | Home Manager | Next. The profile only if the checklist shows that it is needed |
+| Fonts for REAPER: Roboto, Fira Sans | Image; Fira Sans as a file | Next. Fedora 45 has no Fira Sans package |
+| Fingerprint login, PipeWire's JACK and `pw-*` tools, Podman | Base | Nothing to add. The user's Podman socket is on |
+| Firefox | Leaves the image | After Brave has been seen to work on the laptop |
+| Claude Desktop | Image, from a third-party repository, an exception the owner made ([decisions.md](decisions.md)) | Next. Anthropic publishes it for Debian and Ubuntu only |
 
-The local clone of `fedora-init` is three months behind GitHub and stays unread from here on.
+Left out, and why: JetBrains Toolbox (updates itself outside every generation, and the Flatpak replaces it), every vendor repository, TLP and the RPM Fusion codecs and driver (only if a device test fails), Btrfs Assistant (a root GUI on the host), and everything that only served the old repo's own method.
 
 ## Known hardware symptoms
 
@@ -285,7 +293,7 @@ From here the laptop follows `stable`, so every later phase lands on the real ha
 1. Home Manager modules, the manifest, sops wiring, the restic job (repository not yet created), `os-home`, `os-report`.
 2. Port the workload: REAPER settings (seeded, not symlinked), Neovim with its language servers and plugin lock, GNOME extensions and keybindings, audio settings, the monitor configuration, and a fix for each hardware symptom that reproduces on the device.
 3. Place the age key on the laptop; log in and let `os-home` apply.
-4. Work through the checklist in [hardware.md](hardware.md). Each failure gets a named home with your say: an image package, a vendor build in your home, or dropped. Ghostty's home is decided here too.
+4. Work through the checklist in [hardware.md](hardware.md). Each failure gets a named home with your say: an image package, a vendor build in your home, or dropped.
 
 Verify: `nix flake check` green in CI; the VM test activates the real config as specified in CI step 4; on the device no SELinux denial beyond Fedora's own; the whole hardware checklist passes on the finished image, or each failure has its named home.
 

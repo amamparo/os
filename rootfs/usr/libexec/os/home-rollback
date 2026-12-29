@@ -1,0 +1,32 @@
+#!/bin/sh
+# Goes back to the user environment before this one, and holds updates so that it stays.
+set -eu
+# This is also for a terminal in which the user environment is broken.
+PATH=$PATH:$HOME/.nix-profile/bin
+applied=${XDG_STATE_HOME:-$HOME/.local/state}/os/home-applied
+
+environments=$(home-manager generations)
+echo "The user environments on this laptop, the newest first:"
+printf '%s\n' "$environments" | sed -E 's/ -> [^ ]*//; s/^/  /'
+case $(printf '%s\n' "$environments" | tail -n 1) in
+  *'(current)') echo "None is older than the current one, so there is none to go back to."; exit 1 ;;
+esac
+
+echo
+echo "This goes back to the one before the current one. It puts updates on hold, which asks for your password, and runs:"
+echo "  home-manager switch --rollback"
+echo "Tools, dotfiles and desktop settings change back. Apps that the older one does not have are uninstalled, and their"
+echo "data stays. Your files stay as they are."
+printf 'To go on, type yes: '
+read -r answer || answer=
+[ "$answer" = yes ] || { echo "Nothing has changed."; exit 1; }
+
+sudo /usr/libexec/os/hold "Went back to an older user environment"
+systemctl --user stop os-home.service
+home-manager switch --rollback
+# The stamp still names this system's environment, so that one is not applied again. A checkout that was tried is gone.
+[ ! -e "$applied" ] || sed -i 's/ .*//' "$applied"
+echo
+echo "The older user environment is in use, and stays until a system with another one starts. Sign out and in again to"
+echo "have all of it. Fix the newer one in the repo, then end the hold with sudo /usr/libexec/os/release, and restart"
+echo "once the update is ready."

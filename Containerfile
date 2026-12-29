@@ -7,17 +7,32 @@ LABEL org.opencontainers.image.source=https://github.com/amamparo/os
 
 # Versions float on purpose: the daily rebuild is how Fedora's updates arrive.
 # hadolint ignore=DL3041
-RUN dnf5 install --assumeyes nix nix-daemon busybox snapper && \
+RUN dnf5 install --assumeyes --exclude=gnome-extensions-app nix nix-daemon busybox snapper tailscale \
+      gnome-shell-extension-appindicator gnome-shell-extension-blur-my-shell gnome-shell-extension-no-overview && \
     dnf5 remove --assumeyes gnome-software-rpm-ostree && \
     dnf5 clean all && \
-    rm -rf /run/dnf /var/cache/* /var/lib/dnf /var/log/*
+    rm -rf /run/dnf /var/cache/* /var/lib/dnf /var/lib/tailscale /var/log/*
 
 COPY rootfs/ /
+COPY flake.nix flake.lock /usr/share/os/flake/
+COPY home/ /usr/share/os/flake/home/
+
+# GNOME Shell leaves out an extension that does not name its version, and says so only in the journal.
+# Blur my Shell below 75 stalls the sign-in on GNOME 51.
+WORKDIR /usr/share/gnome-shell/extensions
+RUN glib-compile-schemas --strict rectangle@amamparo/schemas && \
+    gnome=$(rpm --query --queryformat '%{version}' gnome-shell) && gnome=${gnome%%.*} && \
+    for extension in rectangle@amamparo appindicatorsupport@rgcjonas.gmail.com blur-my-shell@aunetx no-overview@fthx; do \
+      jq --exit-status --arg gnome "$gnome" '."shell-version" | index($gnome)' "$extension/metadata.json" > /dev/null || exit 1; \
+    done && \
+    jq --exit-status '.version >= 75' blur-my-shell@aunetx/metadata.json > /dev/null
+WORKDIR /
 
 # The one unit that applies an update by rebooting is Fedora's, and nothing may start it.
 RUN systemctl enable nix.mount nix-daemon.service os-update.timer fwupd-refresh.timer \
       os-health.path os-health.timer os-health-request.service \
-      os-snapshots.service snapper-timeline.timer snapper-cleanup.timer && \
+      os-snapshots.service snapper-timeline.timer snapper-cleanup.timer tailscaled.service && \
+    systemctl --global enable os-home.timer os-report.path os-report.timer && \
     ! systemctl is-enabled --quiet bootc-fetch-apply-updates.timer && \
     test "$(grep -rl -e '--apply' /usr/lib/systemd /etc/systemd)" = /usr/lib/systemd/system/bootc-fetch-apply-updates.service
 
@@ -27,6 +42,7 @@ RUN --mount=type=tmpfs,target=/run \
     systemd-analyze verify --man=no /usr/lib/systemd/system/nix.mount /usr/lib/systemd/system/os-*.* \
       /usr/lib/systemd/system/snapper-timeline.service /usr/lib/systemd/system/snapper-timeline.timer \
       /usr/lib/systemd/system/snapper-cleanup.service /usr/lib/systemd/system/snapper-cleanup.timer > /run/problems 2>&1; \
+    systemd-analyze verify --user --man=no /usr/lib/systemd/user/os-*.* >> /run/problems 2>&1; \
     ! grep -E '(^|/)(nix\.mount|os-[^/:]*|snapper-[^/:]*\.d/os\.conf):' /run/problems || exit 1; \
     for drop_in in /usr/lib/systemd/system/*.d/os.conf; do test -e "${drop_in%.d/os.conf}" || exit 1; done
 

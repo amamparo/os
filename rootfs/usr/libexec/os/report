@@ -1,0 +1,124 @@
+#!/bin/sh
+# Tells the owner what is wrong with the laptop: the last check of the host, and what only the owner's own session
+# can see. A fact that cannot be read is a failure, so that silence always means health.
+set -u
+export LC_ALL=C
+
+now=$(date +%s)
+state=${XDG_STATE_HOME:-$HOME/.local/state}/os
+found=$(mktemp)
+trap 'rm -f "$found"' EXIT
+mkdir -p "$state/told" || exit
+
+failure() { printf 'failures\t%s\n' "$*" >> "$found"; }
+drift() { printf 'drift\t%s\n' "$*" >> "$found"; }
+notice() { printf 'notices\t%s\n' "$*" >> "$found"; }
+
+running=$(cut -d. -f1 /proc/uptime)
+
+host() {
+  health=/run/os/health.json
+  if [ ! -e "$health" ]; then
+    [ "$running" -lt 1200 ] || failure "The host has not been checked since the laptop started"
+  elif ! checked=$(jq --exit-status .time "$health") || ! jq --raw-output '
+    to_entries[] | select(.value | type == "array") | .key as $list | .value[] | "\($list)\t\(.)"' "$health" >> "$found"; then
+    failure "The last check of the host could not be read"
+  elif [ $((now - checked)) -gt 129600 ]; then
+    failure "The host was last checked on $(date --date "@$checked" +%F)"
+  fi
+}
+
+units() {
+  if failed=$(systemctl --user list-units --failed --output=json) && [ -n "$failed" ] &&
+    failed=$(printf '%s' "$failed" | jq --raw-output '.[].unit'); then
+    for unit in $failed; do
+      failure "$unit has failed. Its log: journalctl --user --boot --unit $unit"
+    done
+  else
+    failure "The list of the session's failed units could not be read"
+  fi
+}
+
+home() {
+  applied=$state/home-applied
+  if [ -e "$applied" ] && read -r ours tried < "$applied" && [ -n "$tried" ] && [ "$tried" != "$ours" ]; then
+    text="The user environment was applied from a checkout of the repo"
+    if [ $((now - $(stat --format %Y "$applied"))) -lt 86400 ]; then notice "$text"; else drift "$text, over a day ago"; fi
+  fi
+  waiting=$state/home-waiting
+  if [ -e /var/lib/os/hold ]; then
+    rm -f "$waiting"
+    return
+  fi
+  code=0
+  /usr/libexec/os/home needed || code=$?
+  case $code in
+    0)
+      [ -e "$waiting" ] || touch "$waiting"
+      [ $((now - $(stat --format %Y "$waiting"))) -lt 86400 ] ||
+        failure "This system's user environment has been waiting to be applied for over a day"
+      ;;
+    1) rm -f "$waiting" ;;
+    *) failure "The user environment of this system could not be read" ;;
+  esac
+}
+
+# The timer that updates them skips while the laptop is offline, and a skipped unit is no failure.
+apps() {
+  updated=$state/apps-updated
+  # Counting starts with the first report.
+  [ -e "$updated" ] || touch "$updated"
+  days=$(((now - $(stat --format %Y "$updated")) / 86400))
+  [ "$days" -le 5 ] || failure "The apps have not been updated for $days days"
+}
+
+items() { sed -n "s/^$1\t//p" "$found"; }
+
+# told <kind> <hours>: whether the owner was shown the same words less than so many hours ago.
+told() {
+  [ "$(cat "$state/told/$1" 2> /dev/null)" = "$words" ] &&
+    [ $((now - $(stat --format %Y "$state/told/$1"))) -lt $(($2 * 3600)) ]
+}
+
+# shows <kind> <title> <text> [option...]. What the desktop could not show is not told, so the next report tries again.
+shows() {
+  kind=$1
+  title=$2
+  text=$3
+  shift 3
+  notify-send --app-name "This laptop" "$@" "$title" "$text" && printf '%s\n' "$words" > "$state/told/$kind"
+}
+
+first_lines() {
+  printf '%s\n' "$words" | head -n 4
+  echo "Everything: /usr/libexec/os/status"
+}
+
+tell() {
+  untold=0
+  words=$(items failures)
+  if [ -z "$words" ]; then
+    rm -f "$state/told/failures"
+  elif ! told failures 20; then
+    shows failures "Something is wrong with this laptop" "$(first_lines)" --urgency critical || untold=1
+  fi
+  words=$(items drift)
+  if [ -n "$words" ] && ! told drift 876000; then
+    shows drift "Something on this laptop is not in the repo" "$(first_lines)" || untold=1
+  fi
+  words=$(items notices | grep -F ' is ready. It starts at the next restart')
+  if [ -n "$words" ] && ! told ready 876000; then
+    shows ready "An update is ready" "It starts at the next restart, whenever that suits you." || untold=1
+  fi
+  return "$untold"
+}
+
+host
+units
+home
+apps
+jq --raw-input --null-input --argjson now "$now" '
+  reduce (inputs | split("\t")) as [$list, $text]
+    ({time: $now, failures: [], drift: [], notices: []}; .[$list] += [$text])' "$found" > "$state/report.new" &&
+  mv "$state/report.new" "$state/report.json" || exit
+tell

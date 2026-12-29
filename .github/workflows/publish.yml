@@ -155,7 +155,7 @@ jobs:
           EOF
 
           mkdir "$RUNNER_TEMP/vm-logs"
-          bcvk libvirt run --name os --detach --firmware=uefi-insecure --filesystem=btrfs \
+          bcvk libvirt run --name os --detach --firmware=uefi-insecure --filesystem=btrfs --disk-size=60G \
             --karg=systemd.wants=sshd.service --log-dir "journal,console=$RUNNER_TEMP/vm-logs" localhost/os-vm
 
           vm=$(bcvk libvirt inspect os --format=json)

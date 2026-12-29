@@ -31,7 +31,7 @@ It asks for a report with nothing wrong and nothing unknown to the repo. The fir
 ## The workload (Phase 5)
 
 1. **Work through the checklist** below and fill in the result column.
-2. **Decide the failures.** Every item that fails gets a home chosen by the owner: a package in the image, a vendor build in the home directory, or dropped. Ghostty's home is decided here too: it is on neither Flathub nor Fedora 45, so the choice is a third-party (COPR) repository in the image build or the stock terminal.
+2. **Decide the failures.** Every item that fails gets a home chosen by the owner: a package in the image, a vendor build in the home directory, or dropped.
 
 The five Flatpak IDs the workload needs existed on Flathub on 2026-12-26: `fm.reaper.Reaper`, `com.valvesoftware.Steam`, `com.brave.Browser`, `com.visualstudio.code`, `com.jetbrains.IntelliJ-IDEA-Ultimate`.
 
@@ -55,6 +55,7 @@ The five Flatpak IDs the workload needs existed on Flathub on 2026-12-26: `fm.re
 | 14 | Power profiles and charge limit | Settings, Power | |
 | 15 | Built-in panel at 1680x1050, variable refresh, 100% scale | Settings, Displays | |
 | 16 | External display, if used | Plug it in | |
+| 17 | The five GNOME extensions run | `gnome-extensions list --enabled --details` shows each as active; Super+Alt+arrows snap a window | |
 
 ## Known symptoms
 
@@ -65,7 +66,7 @@ Seen on this machine under the owner's previous setup, recorded on 2026-12-26. T
 | Fingerprint reader dead after resume | Stopping the fingerprint service before sleep | Checklist item 11. If it reproduces, a small unit in the image |
 | Audio interface (Quad Cortex) shows up as 7.1 surround | Pinning its Pro Audio profile | Checklist item 3. If it reproduces, a WirePlumber rule in Home Manager |
 | Low-latency audio | 128 frames at 48 kHz with a locked quantum ran without xruns | Checklist item 1. PipeWire settings in Home Manager, re-verified from the Flatpak DAW |
-| Blur my Shell below v75 stalls login on GNOME 51 | A version floor | Held back: Fedora 45 packaged v73 on 2026-12-26. Added when Fedora ships v75 or later, with an image assertion on the version |
+| Blur my Shell below v75 stalls login on GNOME 51 | A version floor | In the image since Fedora 45 packaged v78. The build fails on one below v75 |
 | Hardware video decode on this Intel generation | The RPM Fusion Intel driver and full ffmpeg | Checklist item 8, in the Brave Flatpak first. The driver goes in the image only if decode fails |
 | Battery life | TLP in place of the stock power daemon | Checklist item 13. Added only if clearly worse than the owner's old setup |
 | Built-in panel mode | Set per session | Checklist item 15. A declared monitor configuration in Home Manager |

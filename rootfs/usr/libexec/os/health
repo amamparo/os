@@ -27,7 +27,7 @@ units() {
   fi
   # A unit whose dependency failed, or that was never started, is in no list of failed units.
   for unit in nix-daemon.service os-update.timer os-health.path os-health.timer bootc-status-updated.path \
-    fwupd-refresh.timer snapper-timeline.timer snapper-cleanup.timer; do
+    fwupd-refresh.timer snapper-timeline.timer snapper-cleanup.timer tailscaled.service; do
     state=$(systemctl is-active "$unit")
     case $state in
       active | activating | failed) ;;

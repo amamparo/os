@@ -15,6 +15,7 @@ Fedora and nixpkgs move as a pair, so that both carry the same GNOME. Wait until
 | `Containerfile` | The number in `ARG BASE` |
 | `flake.nix`, `flake.lock` | The nixpkgs and Home Manager branches, then `nix flake update` |
 | `installer/build.sh` | The builder image and its digest, the ISO's name, checksum and address, and the `F45` that `ksvalidator` is given |
+| `rootfs/usr/share/gnome-shell/extensions/rectangle@amamparo/metadata.json` | The new GNOME's number under `shell-version`, once the extension's code was checked against that GNOME. The image build stops without it |
 | `tests/images` | The `flake` image, if the new Fedora ships another version of Nix |
 
 `base.lock` is not edited: the pipeline sees the new number, copies that base and commits the file itself, even while `HOLD` is there.

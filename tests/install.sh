@@ -182,7 +182,7 @@ tests_pass() {
   # What the owner runs on the installed laptop, with sudo from an account of their own. The run above
   # made an account, and stopped the timer that the laptop's check must find waiting.
   "${in_vm[@]}" systemctl start os-update.timer
-  "${in_vm[@]}" env SUDO_USER=probe sh -s -- laptop < tests/vm.sh || {
+  "${in_vm[@]}" env SUDO_USER=aaron sh -s -- laptop < tests/vm.sh || {
     "${in_vm[@]}" cat /run/os-laptop-check.txt || true
     die "The check that the owner runs on the installed laptop failed in the VM."
   }

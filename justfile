@@ -51,6 +51,16 @@ stick-rehearsal:
 status:
     @/usr/libexec/os/status
 
+# On the laptop: apply the user environment in this checkout now, to try a change to `home/` before it is pushed.
+[group('laptop')]
+home-try:
+    @/usr/libexec/os/home "$PWD"
+
+# On the laptop: go back to the user environment before this one. It shows the command and asks first.
+[group('laptop')]
+home-rollback:
+    @/usr/libexec/os/home-rollback
+
 # On the laptop: look for a newer system now, and fetch it. It starts at the next restart.
 [group('laptop')]
 update:

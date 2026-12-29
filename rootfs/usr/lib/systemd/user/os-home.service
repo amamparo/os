@@ -1,0 +1,16 @@
+[Unit]
+Description=Apply the user environment that this system holds
+# The sign-in screen has a user manager too, and no home here.
+ConditionPathIsDirectory=/var/home/%u
+ConditionPathExists=!/var/lib/os/hold
+OnFailure=os-user-failed@%n.service
+OnSuccess=os-report-request.service
+StartLimitIntervalSec=0
+
+[Service]
+# Home Manager starts the user's units only once the session has finished starting, and a oneshot would hold that up.
+Type=exec
+ExecCondition=/usr/libexec/os/home needed
+ExecCondition=/usr/libexec/os/online
+ExecStart=/usr/libexec/os/home
+RuntimeMaxSec=3h

@@ -1,7 +1,10 @@
 #!/bin/sh
-# Shows the last report on the host. A new one is made soon after each start, once a day and after a failure.
+# Shows the last report. The owner's own has the check of the host in it, and what only their session can see.
 set -eu
-report=/run/os/health.json
+report=${XDG_STATE_HOME:-$HOME/.local/state}/os/report.json
+host=/run/os/health.json
+# A report is kept when the laptop is turned off, so an older one than the last check of the host says too little.
+[ -e "$report" ] && [ ! "$host" -nt "$report" ] || report=$host
 [ -e "$report" ] || { echo "No check of the host has ended since the last start. The first one comes after a few minutes."; exit 1; }
 jq --raw-output '
   "Checked \(.time | strflocaltime("%Y-%m-%d %H:%M"))",

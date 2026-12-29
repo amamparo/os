@@ -1,0 +1,10 @@
+[Unit]
+Description=Apply a new user environment soon after signing in, and try again every hour
+ConditionPathIsDirectory=/var/home/%u
+
+[Timer]
+OnStartupSec=10s
+OnCalendar=hourly
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,9 @@
+[Unit]
+Description=Ask for a report to the owner
+# Starting os-report.service directly loses the news when it is already running.
+OnFailure=os-user-failed@%n.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/touch %t/os-report.request

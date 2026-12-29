@@ -1,0 +1,39 @@
+#!/bin/sh
+# Applies the user environment that this system holds. Usage: home
+# Usage: home needed. It only answers: 0 if this system holds one that was not applied yet, 1 if it was, 2 if that
+# cannot be known.
+# Usage: home <checkout of the repo>. It applies the one in there instead, to try a change before it is pushed.
+# That one stays until a system with another environment starts.
+set -eu
+flake=/usr/share/os/flake
+applied=${XDG_STATE_HOME:-$HOME/.local/state}/os/home-applied
+
+[ -e "$flake/flake.nix" ] || { echo "This system holds no user environment."; exit 2; }
+ours=$(nix hash path "$flake") || exit 2
+tried=
+case ${1:-} in
+  needed)
+    # A stamp that was cut short is empty, and says that nothing was applied.
+    [ ! -e "$applied" ] || read -r last _ < "$applied" || true
+    [ "${last:-}" != "$ours" ] || exit 1
+    exit 0
+    ;;
+  '') ;;
+  *)
+    [ -e "$1/flake.nix" ] || { echo "There is no flake.nix in $1."; exit 2; }
+    # Only what the image would hold. A checkout has much more in it, and Nix would copy all of that.
+    flake=$(mktemp -d)
+    trap 'rm -rf "$flake"' EXIT
+    cp -R "$1/flake.nix" "$1/flake.lock" "$1/home" "$flake/"
+    tried=$(nix hash path "$flake")
+    ;;
+esac
+
+# Home Manager leaves the user's units alone while the session is still starting. A session with a failed unit
+# has started too, and exits 1 here.
+systemctl --user is-system-running --wait > /dev/null || true
+# What stands where a file of ours belongs is kept beside it.
+nix run "path:$flake#home-manager" -- switch --flake "path:$flake#$(id --user --name)" \
+  -b "before-$(date +%Y%m%d%H%M%S)"
+mkdir -p "${applied%/*}"
+echo "$ours $tried" > "$applied"

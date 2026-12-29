@@ -1,0 +1,9 @@
+[Unit]
+Description=Record that %i failed
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/logger --priority user.err --tag os "%i failed. Its log: journalctl --user --boot --unit %i"
+# A report that fails must not ask for the next one.
+ExecStart=/usr/bin/sh -c 'case %i in os-report.service | os-report.path) ;; *) touch %t/os-report.request ;; esac'

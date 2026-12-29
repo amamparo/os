@@ -2,8 +2,8 @@
 # Runs the scripts in rootfs/usr/libexec/os against stand-ins for the tools they read and call.
 # Each scenario starts from a healthy laptop, changes something, and compares all that the script says and does.
 # A stand-in answers only the commands the real tool was seen to answer, in the words it answered with.
-# A broken tree holds sed scripts, each named after the script it breaks: <script>.sed. Only the scenarios of
-# that script then run.
+# A broken tree holds sed scripts, each named after the script it breaks: <script>.sed. Only the scenario that
+# begins with the laptop the tree is named after then runs.
 # The scenarios are called by their names, so nothing calls them in a way that shellcheck can see.
 # shellcheck disable=SC2329
 set -u
@@ -57,13 +57,20 @@ really() {
 
 case "$tool $*" in
   'systemctl list-units --failed --output=json') says failed-units ;;
+  'systemctl --user list-units --failed --output=json') says user-failed-units ;;
+  # It waits until the session has started, and exits 1 for one with a failed unit.
+  'systemctl --user is-system-running --wait')
+    did "$@"
+    echo degraded
+    exit 1
+    ;;
   'systemctl is-active '*)
     state=$(sed -n "s/^$2 //p" "$STAGE/says/unit-states")
     echo "${state:-active}"
     [ -z "$state" ] || exit 3
     ;;
   'systemctl start os-health-request.service' | 'systemctl start --no-block os-update.service' | \
-    'systemctl stop os-update.service' | 'systemctl reset-failed os-update.service')
+    'systemctl stop os-update.service' | 'systemctl reset-failed os-update.service' | 'systemctl --user stop os-home.service')
     did "$@"
     [ ! -e "$STAGE/says/after-hold" ] || mv "$STAGE/says/after-hold" "$STAGE/says/systems"
     ;;
@@ -129,6 +136,29 @@ case "$tool $*" in
     shift 3
     really --archive --reflink=auto "$@"
     ;;
+  'nix hash path '*)
+    [ ! -e "$STAGE/says/no-hash" ] || exit 1
+    really --extra-experimental-features nix-command "$@"
+    ;;
+  # The directory of a checkout's copy is a new one each time.
+  'nix run path:'*'#home-manager -- switch --flake path:'*'#root -b before-'*)
+    flake=${2#path:}
+    echo "applies $(cat "${flake%#*}/home/default.nix")" >> "$STAGE/did"
+    [ ! -e "$STAGE/says/no-switch" ] || exit 1
+    ;;
+  'nmcli networking connectivity') says connectivity ;;
+  'sleep 3')
+    did "$@"
+    [ ! -e "$STAGE/says/after-a-while" ] || mv "$STAGE/says/after-a-while" "$STAGE/says/connectivity"
+    ;;
+  'home-manager generations') says environments ;;
+  'home-manager switch --rollback') did "$@" ;;
+  'sudo '*) exec "$@" ;;
+  'notify-send --app-name This laptop '*)
+    shift 2
+    did "$@"
+    [ ! -e "$STAGE/says/no-desktop" ] || exit 1
+    ;;
   'stat '* | 'cp '* | 'mv '* | 'find '*) really "$@" ;;
   *)
     echo "the stand-ins do not know: $tool $*" >&2
@@ -139,7 +169,7 @@ esac
 FAKE
 chmod +x "$work/bin/stand-in"
 for tool in systemctl rpm-ostree ostree bootc getenforce mokutil findmnt lsblk bootupctl fwupdmgr stat snapper btrfs df \
-  ausearch journalctl skopeo getent runuser cp mv find; do
+  ausearch journalctl skopeo getent runuser nix home-manager nmcli sleep sudo notify-send cp mv find; do
   ln -s stand-in "$work/bin/$tool"
 done
 
@@ -189,16 +219,28 @@ built_from() {
 SUPPORT_END=$(date --utc --date "@$((now + $2 * 86400))" +%F)" > "$root/usr/lib/os-release"
 }
 
+# up <seconds since the laptop started>
+up() { echo "$1.25 99.00" > "$root/proc/uptime"; }
+
+# holds_environment <what it says> [directory]
+holds_environment() {
+  flake=${2:-$root/usr/share/os/flake}
+  mkdir -p "$flake/home"
+  touch "$flake/flake.nix" "$flake/flake.lock"
+  echo "$1" > "$flake/home/default.nix"
+}
+
 # begin <scenario>: a healthy laptop of its own, with the scripts under test pointed at its files.
 begin() {
   scenario=$1
   stage=$work/stages/$1
   root=$stage/root
+  state=$root/var/home/nixbld1/.local/state/os
   mkdir -p "$stage/says" "$root/etc/dnf/repos.override.d" "$root/run/os" "$root/var/lib/os" "$root/var/home" "$root/var/usrlocal/bin" "$root/var/opt" \
     "$root/usr/lib" "$root/proc" "$root/usr/libexec/os" "$root/usr/share/os"
   cp /src/rootfs/usr/share/os/* "$root/usr/share/os/"
   for script in "$work/scripts"/*; do
-    sed -E "s@/(etc/(fstab|dnf)|ostree/deploy|run/os|run/user|var/(lib/os|lib/flatpak|home|usrlocal|opt|roothome)|usr/(share|libexec)/os|usr/lib/os-release|proc/cmdline)@$root&@g" \
+    sed -E "s@/(etc/(fstab|dnf)|ostree/deploy|run/os|run/user|var/(lib/os|lib/flatpak|home|usrlocal|opt|roothome)|usr/(share|libexec)/os|usr/lib/os-release|proc/(cmdline|uptime))@$root&@g" \
       "$script" > "$root/usr/libexec/os/${script##*/}"
     chmod +x "$root/usr/libexec/os/${script##*/}"
   done
@@ -206,6 +248,9 @@ begin() {
 
   touch "$root/var/lib/os/update-checked"
   built_from 1 300
+  up 3600
+  holds_environment first
+  says user-failed-units '[]'
   echo 'BOOT_IMAGE=(hd0,gpt2)/vmlinuz rd.luks.uuid=luks-1 root=UUID=2 vconsole.keymap=us rootflags=subvol=root rw ostree=/ostree/boot.1' \
     > "$root/proc/cmdline"
   echo '# Created by anaconda
@@ -254,7 +299,7 @@ runs() {
   name=$1
   shift
   code=0
-  STAGE=$stage SUDO_USER=nixbld1 PATH=$work/bin:$PATH sh "$root/usr/libexec/os/$name" "$@" > "$stage/out" 2> "$stage/err" ||
+  STAGE=$stage SUDO_USER=nixbld1 HOME=$root/var/home/nixbld1 PATH=$work/bin:$PATH sh "$root/usr/libexec/os/$name" "$@" > "$stage/out" 2> "$stage/err" ||
     code=$?
   [ ! -e "$stage/unknown" ] || problem "$name called what no stand-in answers: $(cat "$stage/unknown")"
 }
@@ -305,7 +350,8 @@ os-health.timer inactive
 bootc-status-updated.path inactive
 fwupd-refresh.timer inactive
 snapper-timeline.timer failed
-snapper-cleanup.timer inactive'
+snapper-cleanup.timer inactive
+tailscaled.service inactive'
   reports 'failures: a.service has failed. Its log: journalctl --boot --unit a.service
 failures: b.mount has failed. Its log: journalctl --boot --unit b.mount
 failures: nix-daemon.service is not running. It is inactive
@@ -314,7 +360,8 @@ failures: os-health.path is not running. It is inactive
 failures: os-health.timer is not running. It is inactive
 failures: bootc-status-updated.path is not running. It is inactive
 failures: fwupd-refresh.timer is not running. It is inactive
-failures: snapper-cleanup.timer is not running. It is inactive'
+failures: snapper-cleanup.timer is not running. It is inactive
+failures: tailscaled.service is not running. It is inactive'
 }
 
 health_nothing_readable() {
@@ -991,6 +1038,300 @@ rpm-ostree db diff commit-old commit-new'
   ended 1
 }
 
+home_of_a_new_system() {
+  begin a-new-environment
+  runs home needed
+  ended 0
+  runs home
+  ended 0
+  did 'systemctl --user is-system-running --wait
+applies first'
+  runs home needed
+  ended 1
+  holds_environment second
+  runs home needed
+  ended 0
+}
+
+home_that_fails() {
+  begin an-environment-that-fails
+  says no-switch ''
+  runs home
+  ended 1
+  runs home needed
+  ended 0
+}
+
+# The one that was tried stays, although the system holds another. A system with yet another one takes over.
+home_from_a_checkout() {
+  begin a-checkout
+  runs home
+  holds_environment tried "$stage/checkout"
+  echo private > "$stage/checkout/notes"
+  : > "$stage/did"
+  runs home "$stage/checkout"
+  ended 0
+  did 'systemctl --user is-system-running --wait
+applies tried'
+  runs home needed
+  ended 1
+  holds_environment second
+  runs home needed
+  ended 0
+  runs home "$stage"
+  ended 2
+  said 'There is no flake.nix'
+}
+
+home_with_no_answer_from_nix() {
+  begin nix-that-does-not-answer
+  says no-hash ''
+  runs home needed
+  ended 2
+}
+
+home_with_an_empty_stamp() {
+  begin an-empty-stamp
+  runs home
+  : > "$state/home-applied"
+  runs home needed
+  ended 0
+}
+
+two_environments() {
+  says environments "2026-12-28 09:00 : id 2 -> /nix/store/b-home-manager-generation$1
+2026-12-27 09:00 : id 1 -> /nix/store/a-home-manager-generation$2"
+  : > "$stage/did"
+}
+
+home_rollback_agreed() {
+  begin a-bad-environment
+  holds_environment tried "$stage/checkout"
+  runs home "$stage/checkout"
+  two_environments ' (current)' ''
+  answers yes home-rollback
+  ended 0
+  did 'systemctl start os-health-request.service
+systemctl --user stop os-home.service
+home-manager switch --rollback'
+  same "the hold" 'Went back to an older user environment' "$(cat "$root/var/lib/os/hold")"
+  same "the number of environments in the stamp" 1 \
+    "$(wc -w < "$state/home-applied")"
+  runs home needed
+  ended 1
+}
+
+home_rollback_declined() {
+  begin a-second-thought
+  runs home
+  two_environments ' (current)' ''
+  answers y home-rollback
+  ended 1
+  did ''
+  runs home needed
+  ended 1
+}
+
+home_rollback_with_none_older() {
+  begin the-oldest-environment
+  two_environments '' ' (current)'
+  answers yes home-rollback
+  ended 1
+  said 'there is none to go back to'
+  did ''
+}
+
+online_soon() {
+  begin a-network-that-comes
+  says connectivity unknown
+  says after-a-while full
+  runs online
+  ended 0
+  did 'sleep 3'
+  : > "$stage/did"
+  runs online
+  ended 0
+  did ''
+}
+
+online_never() {
+  begin a-hotel-network
+  says connectivity portal
+  runs online
+  ended 1
+  said 'There is no internet.'
+}
+
+home_missing() {
+  begin no-environment
+  rm -r "$root/usr/share/os/flake"
+  runs home needed
+  ended 2
+}
+
+# tells <the lines of report.json, each after the name of its list> <what the desktop shows>
+tells() {
+  : > "$stage/did"
+  runs report
+  ended 0
+  same "the report" "$1" "$(jq --raw-output 'to_entries[] | select(.value | type == "array") | .key as $list | .value[] | "\($list): \(.)"' \
+    "$state/report.json" | sed "s@$root@@g")"
+  same "what the desktop shows" "$2" "$(sed "s@$root@@g" "$stage/did")"
+}
+
+# checked <the lists of health.json> [hours ago]
+checked() {
+  jq --null-input --argjson time "$((now - ${2:-0} * 3600))" "{time: \$time, failures: [], drift: [], notices: []} + $1" \
+    > "$root/run/os/health.json"
+}
+
+# with_a_session: a laptop whose owner has signed in, with the user environment applied.
+with_a_session() {
+  begin "$1"
+  runs home
+  checked '{}'
+}
+
+report_healthy() {
+  with_a_session nothing-to-tell
+  tells '' ''
+}
+
+report_failures() {
+  with_a_session something-wrong
+  checked '{failures: ["a", "b", "c"]}'
+  says user-failed-units '[{"unit":"x.service"}]'
+  wrong='failures: a
+failures: b
+failures: c
+failures: x.service has failed. Its log: journalctl --user --boot --unit x.service'
+  shown='notify-send --urgency critical Something is wrong with this laptop a
+b
+c
+x.service has failed. Its log: journalctl --user --boot --unit x.service
+Everything: /usr/libexec/os/status'
+  tells "$wrong" "$shown"
+  tells "$wrong" ''
+  touch -d "@$((now - 21 * 3600))" "$state/told/failures"
+  tells "$wrong" "$shown"
+  checked '{}'
+  says user-failed-units '[]'
+  tells '' ''
+  checked '{failures: ["a", "b", "c"]}'
+  says user-failed-units '[{"unit":"x.service"}]'
+  tells "$wrong" "$shown"
+}
+
+report_drift_once() {
+  with_a_session something-unknown
+  checked '{drift: ["one"]}'
+  tells 'drift: one' 'notify-send Something on this laptop is not in the repo one
+Everything: /usr/libexec/os/status'
+  touch -d "@$(days_ago 40)" "$state/told/drift"
+  tells 'drift: one' ''
+  checked '{drift: ["one", "two"]}'
+  tells 'drift: one
+drift: two' 'notify-send Something on this laptop is not in the repo one
+two
+Everything: /usr/libexec/os/status'
+}
+
+report_update_once() {
+  with_a_session an-update-to-tell
+  checked '{notices: ["new is ready. It starts at the next restart", "Firmware is waiting: x"]}'
+  told='notices: new is ready. It starts at the next restart
+notices: Firmware is waiting: x'
+  tells "$told" 'notify-send An update is ready It starts at the next restart, whenever that suits you.'
+  tells "$told" ''
+}
+
+report_unreadable() {
+  with_a_session nothing-to-report-from
+  rm -r "$root/run/os/health.json" "$root/usr/share/os/flake"
+  silent user-failed-units
+  up 1200
+  runs report
+  ended 0
+  same "the report" "The host has not been checked since the laptop started
+The list of the session's failed units could not be read
+The user environment of this system could not be read" \
+    "$(jq --raw-output '.failures[]' "$state/report.json")"
+  echo 'not a report' > "$root/run/os/health.json"
+  runs report
+  same "the first failure" "The last check of the host could not be read" \
+    "$(jq --raw-output '.failures[0]' "$state/report.json")"
+}
+
+report_soon_after_the_start() {
+  with_a_session just-started
+  rm "$root/run/os/health.json"
+  up 1199
+  tells '' ''
+}
+
+report_old_check() {
+  with_a_session an-old-check
+  checked '{}' 37
+  runs report
+  same "the failures" "The host was last checked on $(date --date "@$((now - 37 * 3600))" +%F)" \
+    "$(jq --raw-output '.failures[]' "$state/report.json")"
+}
+
+report_environment_waiting() {
+  with_a_session an-environment-waiting
+  holds_environment second
+  tells '' ''
+  waiting=$state/home-waiting
+  touch -d "@$((now - 86000))" "$waiting"
+  tells '' ''
+  touch -d "@$((now - 86400))" "$waiting"
+  runs report
+  same "the failures" "This system's user environment has been waiting to be applied for over a day" \
+    "$(jq --raw-output '.failures[]' "$state/report.json")"
+  echo why > "$root/var/lib/os/hold"
+  tells '' ''
+  rm "$root/var/lib/os/hold"
+  tells '' ''
+  touch -d "@$((now - 86400))" "$waiting"
+  runs home
+  tells '' ''
+  [ ! -e "$waiting" ] || problem "an environment that was applied still counts as waiting"
+}
+
+report_old_apps() {
+  with_a_session apps-that-stand-still
+  tells '' ''
+  touch -d "@$(days_ago 5)" "$state/apps-updated"
+  tells '' ''
+  touch -d "@$(days_ago 6)" "$state/apps-updated"
+  runs report
+  same "the failures" "The apps have not been updated for 6 days" \
+    "$(jq --raw-output '.failures[]' "$state/report.json")"
+}
+
+report_from_a_checkout() {
+  with_a_session tried-out
+  holds_environment tried "$stage/checkout"
+  runs home "$stage/checkout"
+  tells 'notices: The user environment was applied from a checkout of the repo' ''
+  touch -d "@$((now - 86401))" "$state/home-applied"
+  tells 'drift: The user environment was applied from a checkout of the repo, over a day ago' \
+    'notify-send Something on this laptop is not in the repo The user environment was applied from a checkout of the repo, over a day ago
+Everything: /usr/libexec/os/status'
+}
+
+# With no desktop to show it, the failure was not told, and the next report tries again.
+report_without_a_desktop() {
+  with_a_session nowhere-to-show-it
+  checked '{failures: ["a"]}'
+  says no-desktop ''
+  runs report
+  ended 1
+  silent no-desktop
+  tells 'failures: a' 'notify-send --urgency critical Something is wrong with this laptop a
+Everything: /usr/libexec/os/status'
+}
+
 status_of_the_host() {
   begin a-report
   echo "{\"time\": $now, \"failures\": [\"a.service has failed\"], \"drift\": [], \"notices\": [\"one\", \"two\"]}" \
@@ -1005,6 +1346,15 @@ notices: 2
   one
   two" "$(cat "$stage/out")"
 
+  # The owner's report from before the last start is older than the check of the host.
+  mkdir -p "$state"
+  echo "{\"time\": $now, \"failures\": [\"mine\"]}" > "$state/report.json"
+  runs status
+  said '  mine'
+  touch -d "@$(days_ago 1)" "$state/report.json"
+  runs status
+  said '  a.service has failed'
+
   begin no-report-yet
   runs status
   ended 1
@@ -1015,8 +1365,21 @@ notices: 2
 names=${broken:-$(ls "/src/$scripts")}
 sed -nE "s/^($(printf '%s\n' "$names" | tr - _ | paste -s -d '|' -))_([A-Za-z0-9_]+)\(\) \{\$/\1_\2/p" "$0" \
   > "$work/scenarios"
+# A broken tree is named after the laptop that must show the fault, and only the scenario that has it can.
+if [ -n "$broken" ]; then
+  laptop=$(basename "$PWD")
+  laptop=${laptop%%.*}
+  while IFS= read -r line; do
+    case $line in
+      [a-z]*'() {') name=${line%%(*} ;;
+      ' '*" $laptop" | ' '*" $laptop "* | ' '*" \"$laptop-"*) echo "$name" ;;
+    esac
+  done < "$0" > "$work/with-the-laptop"
+  grep -xF -f "$work/with-the-laptop" "$work/scenarios" > "$work/chosen"
+  mv "$work/chosen" "$work/scenarios"
+fi
 [ -s "$work/scenarios" ] || {
-  echo "no scenario runs $broken"
+  echo "no scenario runs $broken on a laptop of that name"
   exit 1
 }
 while IFS= read -r scenario; do

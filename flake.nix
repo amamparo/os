@@ -7,19 +7,34 @@
       url = "github:nix-community/home-manager/release-26.11";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    # There is a branch of the same name, and the short form would follow that.
+    nix-flatpak.url = "github:gmodena/nix-flatpak?ref=refs/tags/v0.8.0";
   };
 
   outputs =
-    { nixpkgs, home-manager, ... }:
+    {
+      nixpkgs,
+      home-manager,
+      nix-flatpak,
+      ...
+    }:
     let
       system = "x86_64-linux";
       home = home-manager.lib.homeManagerConfiguration {
-        pkgs = nixpkgs.legacyPackages.${system};
-        modules = [ ./home ];
+        pkgs = import nixpkgs {
+          inherit system;
+          config.allowUnfreePredicate = package: nixpkgs.lib.getName package == "claude-code";
+        };
+        modules = [
+          nix-flatpak.homeManagerModules.nix-flatpak
+          ./home
+        ];
       };
     in
     {
       homeConfigurations.aaron = home;
+      # The image's os-home unit runs this one, so the lock decides which Home Manager applies the config.
+      packages.${system}.home-manager = home-manager.packages.${system}.home-manager;
       checks.${system}.home = home.activationPackage;
     };
 }
